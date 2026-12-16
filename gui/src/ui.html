@@ -1,0 +1,3460 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Retag</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --panel: #ffffff;
+    --panel-2: #f8f9fb;
+    --panel-hover: #f0f3f7;
+    --text: #1d2330;
+    --muted: #6b7385;
+    --line: #e3e6ec;
+    --accent: #0f9d8a;
+    --accent-2: #0b7f70;
+    --accent-soft: #e1f4f1;
+    --warn: #b85d0b;
+    --warn-soft: #fef3e6;
+    --err: #c0392b;
+    --err-soft: #fdecea;
+    --ok: #0b7f70;
+    --ok-soft: #e1f4f1;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 4px 16px rgba(16,24,40,.06);
+    --shadow-lg: 0 12px 40px rgba(16,24,40,.18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --panel: #1c2027;
+      --panel-2: #222730;
+      --panel-hover: #262c37;
+      --text: #e8ebf0;
+      --muted: #9aa3b2;
+      --line: #2b313b;
+      --accent: #2cc2ab;
+      --accent-2: #22a893;
+      --accent-soft: #173a35;
+      --warn: #f0a14b;
+      --warn-soft: #2e2215;
+      --err: #eb6b5e;
+      --err-soft: #2f1a19;
+      --ok: #2cc2ab;
+      --ok-soft: #173a35;
+      --shadow: 0 1px 2px rgba(0,0,0,.25);
+      --shadow-lg: 0 18px 48px rgba(0,0,0,.55);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  input, textarea, select, pre, code { user-select: text; }
+
+  /* Layout */
+  .shell { display: flex; flex-direction: column; height: 100%; }
+  header.topbar {
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 20px; background: var(--panel);
+    border-bottom: 1px solid var(--line); flex-shrink: 0;
+  }
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .logo { width: 32px; height: 32px; display: block; border-radius: 7px; flex-shrink: 0; }
+  .brand-line {
+    font-size: 15.5px; font-weight: 600; letter-spacing: -.15px; line-height: 1.25;
+    color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .grow { flex: 1; }
+  .top-actions { display: flex; align-items: center; gap: 8px; position: relative; flex-shrink: 0; }
+
+  /* Busy bar sits above modal backdrops so Stop stays clickable even when saving from Summary */
+  .busy-bar {
+    display: none; align-items: center; gap: 12px;
+    padding: 8px 20px; background: var(--accent-soft);
+    border-bottom: 1px solid var(--line); font-size: 12.5px;
+    position: relative; z-index: 250; flex-shrink: 0;
+  }
+  .busy-bar.on { display: flex; }
+  .busy-progress { flex: 1; max-width: 260px; height: 6px; border-radius: 99px; background: rgba(128,128,128,.2); overflow: hidden; }
+  .busy-progress > div { height: 100%; width: 35%; background: var(--accent); transition: width .15s; border-radius: 99px; }
+
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 376px; flex: 1; min-height: 0; }
+  .workspace.empty-mode { grid-template-columns: 1fr; }
+
+  /* Buttons & Inputs */
+  button {
+    font: inherit; font-size: 13px; border-radius: var(--radius-sm);
+    border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    padding: 6px 12px; cursor: pointer; display: inline-flex; align-items: center;
+    gap: 6px; transition: border-color .14s, background .14s, opacity .14s; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); background: var(--panel-2); }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) { background: var(--accent-2); border-color: var(--accent-2); }
+  button.danger { color: var(--err); border-color: var(--line); }
+  button.danger:hover:not(:disabled) { border-color: var(--err); background: var(--err-soft); }
+  button.danger-solid { background: var(--err); border-color: var(--err); color: #fff; font-weight: 600; }
+  button.danger-solid:hover:not(:disabled) { opacity: .9; }
+  button.sm { padding: 4px 9px; font-size: 12px; border-radius: 8px; }
+  button.icon-btn { padding: 5px 8px; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  input[type=text], input[type=number], textarea, select {
+    font: inherit; font-size: 13px; width: 100%; padding: 7px 10px;
+    border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--text);
+    transition: border-color .14s, background .14s;
+  }
+  input[type=text]:focus, input[type=number]:focus, textarea:focus, select:focus {
+    outline: none; border-color: var(--accent); background: var(--panel);
+  }
+  input:disabled, textarea:disabled, select:disabled { opacity: .55; cursor: not-allowed; }
+  input.invalid { border-color: var(--err); background: var(--err-soft); }
+  input[type=checkbox], input[type=radio] { accent-color: var(--accent); cursor: pointer; }
+  textarea { resize: vertical; min-height: 70px; font-family: inherit; }
+
+  /* Dropdown Menu */
+  .dropdown-menu {
+    position: absolute; top: calc(100% + 6px); right: 0; min-width: 248px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow-lg); padding: 6px; z-index: 60; display: none;
+  }
+  .dropdown-menu.on { display: block; }
+  .menu-item {
+    width: 100%; border: none; background: transparent; justify-content: space-between;
+    padding: 7px 10px; border-radius: 8px; font-size: 13px; text-align: left;
+  }
+  .menu-item:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-2); border: none; }
+  .menu-item .kbd { font-size: 11px; color: var(--muted); }
+  .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
+
+  /* Empty Home View: ONLY the centered drop zone with icon and prompt text */
+  .home-wrap {
+    flex: 1; display: flex; align-items: center; justify-content: center; padding: 28px;
+  }
+  .home-card {
+    width: 100%; max-width: 560px; min-height: 290px;
+    border: 2px dashed var(--line); border-radius: 18px;
+    background: var(--panel); box-shadow: var(--shadow);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; gap: 16px; padding: 40px 28px;
+    transition: border-color .16s, background .16s, transform .16s;
+  }
+  .home-card.drop-active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    transform: scale(1.01);
+  }
+  .home-card svg { width: 64px; height: 64px; color: var(--accent); }
+  .home-card .drop-text {
+    font-size: 18px; font-weight: 600; letter-spacing: -.15px; color: var(--text);
+  }
+
+  /* Left File List Pane */
+  .list-pane {
+    display: flex; flex-direction: column; padding: 14px 16px; min-width: 0; min-height: 0; gap: 10px;
+  }
+  .list-toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  }
+  .pill {
+    font-size: 11.5px; padding: 2px 9px; border-radius: 99px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--muted);
+    display: inline-flex; align-items: center; gap: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pill.accent { background: var(--accent-soft); border-color: transparent; color: var(--accent-2); font-weight: 550; }
+  .pill.warn { background: var(--warn-soft); border-color: transparent; color: var(--warn); font-weight: 550; }
+  .pill.err { background: var(--err-soft); border-color: transparent; color: var(--err); font-weight: 550; }
+
+  /* Synchronized horizontal + vertical scroll container for header and virtualized rows */
+  .table-card {
+    flex: 1; min-height: 0; min-width: 0; background: var(--panel);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+    border: 1px solid var(--line);
+    display: flex; flex-direction: column; overflow: hidden;
+    position: relative;
+    transition: border-color .16s;
+  }
+  .table-card.drop-active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow);
+  }
+  .list-drop-overlay {
+    position: absolute; inset: 0; z-index: 20;
+    background: rgba(15, 157, 138, 0.12);
+    backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+    border: 2px dashed var(--accent); border-radius: var(--radius);
+    display: none; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  .table-card.drop-active .list-drop-overlay { display: flex; }
+  .list-drop-pill {
+    background: var(--panel); color: var(--accent-2);
+    border: 1px solid var(--accent); border-radius: 99px;
+    padding: 10px 18px; font-weight: 600; font-size: 14px;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .vlist-viewport {
+    flex: 1; overflow-y: auto; overflow-x: auto; position: relative; outline: none;
+    min-width: 0; min-height: 0;
+  }
+  .tbl-inner {
+    min-width: 760px; width: 100%; position: relative;
+  }
+  .tbl-head {
+    position: sticky; top: 0; z-index: 5;
+    display: grid;
+    grid-template-columns: minmax(160px, 1.35fr) minmax(120px, 1.15fr) minmax(115px, 1fr) minmax(110px, 1fr) 64px 56px 135px;
+    background: var(--panel-2); border-bottom: 1px solid var(--line);
+    font-size: 11.5px; font-weight: 600; color: var(--muted);
+    height: 36px; align-items: center;
+  }
+  .th-cell {
+    padding: 0 10px; height: 100%; cursor: pointer; display: flex; align-items: center; gap: 4px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .th-cell:hover { color: var(--text); }
+  .th-cell.num { justify-content: flex-end; }
+  .th-cell.nosort { cursor: default; }
+  .th-cell.nosort:hover { color: var(--muted); }
+
+  .vlist-spacer { position: relative; width: 100%; }
+  .vrow {
+    position: absolute; left: 0; right: 0; height: 38px;
+    display: grid;
+    grid-template-columns: minmax(160px, 1.35fr) minmax(120px, 1.15fr) minmax(115px, 1fr) minmax(110px, 1fr) 64px 56px 135px;
+    align-items: center; border-bottom: 1px solid var(--line);
+    cursor: default; font-size: 13px;
+  }
+  .vrow:hover { background: var(--panel-hover); }
+  .vrow.sel { background: var(--accent-soft); }
+  .vcell {
+    padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .vcell.num { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .vcell.fname { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+  .vcell.fname > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  .mod-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex-shrink: 0;
+  }
+  .badge {
+    font-size: 11px; padding: 2px 8px; border-radius: 99px; display: inline-block;
+    max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    cursor: help;
+  }
+  .badge.ok { background: var(--ok-soft); color: var(--ok); }
+  .badge.modified { background: var(--accent-soft); color: var(--accent-2); font-weight: 600; }
+  .badge.info { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); }
+  .badge.warn { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
+  .badge.err { background: var(--err-soft); color: var(--err); font-weight: 600; }
+  .badge.muted { color: var(--muted); }
+
+  /* Right Inspector Sidebar */
+  aside.inspector {
+    background: var(--panel); border-left: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .insp-scroll {
+    flex: 1; overflow-y: auto; padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 14px;
+  }
+  .insp-empty {
+    margin: auto; text-align: center; color: var(--muted); padding: 24px 12px; font-size: 13px;
+  }
+  .insp-title {
+    display: flex; flex-direction: column; gap: 3px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--line);
+  }
+  .insp-title .name { font-weight: 650; font-size: 14.5px; word-break: break-word; }
+  .insp-title .meta { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .banner {
+    padding: 10px 12px; border-radius: var(--radius-sm); font-size: 12.5px;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .banner.warn { background: var(--warn-soft); color: var(--warn); border: 1px solid rgba(184,93,11,.22); }
+  .banner.err { background: var(--err-soft); color: var(--err); border: 1px solid rgba(192,57,43,.22); }
+  .banner .banner-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .field label.flabel {
+    font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .45px; color: var(--muted);
+  }
+  .v1-tag {
+    font-size: 10.5px; padding: 1px 6px; border-radius: 6px;
+    background: var(--warn-soft); color: var(--warn);
+  }
+  .field-hint { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .field-err {
+    font-size: 12px; color: var(--err); background: var(--err-soft);
+    padding: 6px 9px; border-radius: 8px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .field-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  /* Multi-value artist rows */
+  .mv-list { display: flex; flex-direction: column; gap: 6px; }
+  .mv-row { display: flex; gap: 6px; align-items: center; }
+  .mv-row input { flex: 1; }
+
+  /* Segmented 3-state control for Batch mode */
+  .seg {
+    display: inline-flex; background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 2px; gap: 2px;
+  }
+  .seg button {
+    border: none; background: transparent; padding: 2px 7px; font-size: 11px;
+    border-radius: 6px; color: var(--muted);
+  }
+  .seg button:hover { background: transparent; color: var(--text); border: none; }
+  .seg button.active { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .seg button.active.clr { color: var(--err); }
+  .seg button.active.rep { color: var(--accent-2); }
+
+  /* Front Cover Card */
+  .cover-box {
+    display: flex; gap: 12px; align-items: center;
+    padding: 10px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line);
+  }
+  .cover-thumb {
+    width: 82px; height: 82px; border-radius: 9px; background: var(--panel);
+    border: 1px solid var(--line); flex-shrink: 0; overflow: hidden;
+    display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 11px;
+  }
+  .cover-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+  .cover-meta { font-size: 12px; color: var(--muted); word-break: break-word; }
+  .cover-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+
+  /* Sticky Save Footer */
+  .insp-footer {
+    padding: 12px 18px 16px; border-top: 1px solid var(--line); background: var(--panel);
+    display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+  }
+  .save-btn-main { width: 100%; justify-content: center; padding: 10px 14px; font-size: 13.5px; }
+  .skip-note { font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .skip-note summary { cursor: pointer; color: var(--warn); font-weight: 550; }
+  .skip-note ul { margin: 5px 0 0; padding-left: 16px; max-height: 90px; overflow: auto; }
+
+  /* Modals */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(12, 16, 24, .46);
+    backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+    display: none; align-items: center; justify-content: center;
+    padding: 20px; z-index: 100;
+  }
+  .modal-backdrop.on { display: flex; }
+  .modal-card:focus { outline: none; }
+  .modal-card {
+    background: var(--panel); border-radius: 16px; box-shadow: var(--shadow-lg);
+    border: 1px solid var(--line); width: 440px; max-width: 100%; max-height: 88vh;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-card.wide { width: 920px; }
+  .modal-card.medium { width: 560px; }
+  .modal-head {
+    padding: 16px 20px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .modal-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+  .modal-body {
+    padding: 16px 20px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 14px;
+  }
+  .modal-foot {
+    padding: 12px 20px; border-top: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+    background: var(--panel-2);
+  }
+
+  /* Summary & Inspector Details */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .kpi-box {
+    padding: 10px 12px; border-radius: 11px; background: var(--panel-2); border: 1px solid var(--line);
+  }
+  .kpi-box .num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kpi-box .lbl { font-size: 11.5px; color: var(--muted); }
+  .kpi-box.accent .num { color: var(--accent-2); }
+  .kpi-box.warn .num { color: var(--warn); }
+
+  .metadata-review {
+    margin: 10px 18px 0;
+    flex: 0 0 auto;
+  }
+  #metadataFileName { margin-top: 4px; overflow-wrap: anywhere; }
+  #sumBody > * { flex-shrink: 0; }
+
+  details.sec {
+    border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden;
+  }
+  details.sec > summary {
+    padding: 10px 14px; cursor: pointer; font-weight: 600; font-size: 13.5px;
+    background: var(--panel-2); display: flex; align-items: center; gap: 8px; list-style: none;
+  }
+  details.sec > summary::-webkit-details-marker { display: none; }
+  details.sec > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; display: inline-block; width: 12px; }
+  details.sec[open] > summary::before { transform: rotate(90deg); }
+  .sec-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); }
+
+  .sub-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .sub-table th {
+    text-align: left; padding: 6px 8px; color: var(--muted); font-weight: 600;
+    border-bottom: 1px solid var(--line); font-size: 11.5px;
+  }
+  .sub-table td { padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .sub-table tr:last-child td { border-bottom: none; }
+
+  .enc-card, .conf-card, .extra-row-card {
+    padding: 10px 12px; border-radius: 10px; background: var(--panel-2);
+    border: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px;
+  }
+  .radio-opts { display: flex; flex-direction: column; gap: 5px; }
+  .radio-opt {
+    display: flex; align-items: flex-start; gap: 8px; padding: 5px 8px;
+    border-radius: 8px; background: var(--panel); border: 1px solid var(--line); cursor: pointer; font-size: 12.5px;
+  }
+  .radio-opt.selected { border-color: var(--accent); background: var(--accent-soft); }
+  .cover-choice-preview {
+    display: block; width: 88px; height: 88px; margin-top: 6px; object-fit: contain;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2);
+  }
+  .cover-choice-preview[hidden] { display: none; }
+
+  .hex-pre {
+    margin: 6px 0 0; padding: 10px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow: auto; max-height: 220px; white-space: pre;
+  }
+  .insp-pic-thumb { max-width: 120px; max-height: 120px; border-radius: 8px; border: 1px solid var(--line); margin-top: 6px; }
+
+  /* Toast stack – positioned bottom-left away from Save button & inspector controls, non-blocking */
+  .toasts {
+    position: fixed; left: 16px; bottom: 16px; z-index: 300;
+    display: flex; flex-direction: column; gap: 6px;
+    pointer-events: none; max-width: min(400px, calc(100vw - 412px));
+  }
+  .toast {
+    pointer-events: none; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line); border-left: 4px solid var(--accent);
+    padding: 8px 12px; border-radius: 10px; box-shadow: var(--shadow-lg);
+    font-size: 12.5px; line-height: 1.35;
+  }
+  .toast.err { border-left-color: var(--err); }
+  .toast.warn { border-left-color: var(--warn); }
+  .muted { color: var(--muted); }
+  .row-flex { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  label.chk { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <img class="logo" src="__APP_LOGO__" alt="Retag">
+      <div class="brand-line">Редактор MP3-тегов · ID3v2.4 + UTF-8</div>
+    </div>
+    <div class="grow"></div>
+    <span class="pill" id="snapPill" style="display:none"></span>
+    <div class="top-actions">
+      <button class="primary" onclick="uiPickFiles()">+ Добавить файлы…</button>
+      <button onclick="openFolderModal()">+ Папка…</button>
+      <button id="menuBtn" onclick="toggleAppMenu(event)">Меню ▾</button>
+      <div class="dropdown-menu" id="appMenu">
+        <button class="menu-item" id="miExtras" disabled onclick="closeAppMenu(); openMetadata()">
+          <span>Дополнительные метаданные и перенос…</span><span class="kbd">⌘E</span>
+        </button>
+        <button class="menu-item" id="miInspect" onclick="closeAppMenu(); openSelectedDiskInspector()">
+          <span>Все данные файла…</span><span class="kbd">⌘I</span>
+        </button>
+        <div class="menu-sep"></div>
+        <button class="menu-item" id="miAutonum" onclick="closeAppMenu(); openAutonumberModal()">
+          <span>Автонумерация треков…</span><span class="kbd">⌘N</span>
+        </button>
+        <button class="menu-item" id="miRemove" onclick="closeAppMenu(); requestRemoveSelected()">
+          <span>Убрать из списка</span><span class="kbd">⌘⌫</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="busy-bar" id="busyBar">
+    <strong id="busyLabel">Выполняется…</strong>
+    <div class="busy-progress"><div id="busyFill"></div></div>
+    <span class="muted" id="busyDetail"></span>
+    <span class="grow"></span>
+    <button class="sm" id="busyCancelBtn" onclick="cancelActiveBusy()">Остановить</button>
+  </div>
+
+  <!-- Home Empty State: ONLY drop zone with icon and prompt -->
+  <div class="home-wrap" id="homeWrap">
+    <div class="home-card" id="homeDropZone">
+      <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 34L34 12h16a2 2 0 0 1 2 2v16L30 52a4 4 0 0 1-5.66 0L12 39.66A4 4 0 0 1 12 34z"/>
+        <circle cx="43" cy="21" r="3.2"/>
+        <path d="M24 33v6M29 29v10M34 31v6"/>
+      </svg>
+      <div class="drop-text">Перетащите сюда MP3-файлы или папку</div>
+    </div>
+  </div>
+
+  <!-- Active Workspace -->
+  <div class="workspace" id="wsWrap" style="display:none">
+    <section class="list-pane">
+      <div class="list-toolbar">
+        <button class="sm icon-btn" id="btnUp" title="Переместить выбранные вверх" onclick="moveSel('up')">↑ Вверх</button>
+        <button class="sm icon-btn" id="btnDown" title="Переместить выбранные вниз" onclick="moveSel('down')">↓ Вниз</button>
+        <button class="sm" id="btnSelectAll" onclick="selectAllRows()">Выбрать все</button>
+        <button class="sm danger" id="btnRemove" onclick="requestRemoveSelected()">Убрать из списка</button>
+        <span class="grow"></span>
+        <span class="pill" id="orderPill">Ручной порядок</span>
+        <span class="pill" id="countPill">0 / 1 000</span>
+        <span class="pill accent" id="unsavedPill" style="display:none"></span>
+      </div>
+
+      <div class="table-card" id="tableCard">
+        <div class="list-drop-overlay" id="listDropOverlay">
+          <div class="list-drop-pill">Отпустите, чтобы добавить MP3-файлы или папку</div>
+        </div>
+        <div class="vlist-viewport" id="vlist" tabindex="0">
+          <div class="tbl-inner" id="tblInner">
+            <div class="tbl-head" id="tblHead">
+              <div class="th-cell" data-col="fileName" onclick="toggleSort('fileName')">Файл <span class="s-ind"></span></div>
+              <div class="th-cell" data-col="title" onclick="toggleSort('title')">Название <span class="s-ind"></span></div>
+              <div class="th-cell" data-col="artist" onclick="toggleSort('artist')">Исполнитель <span class="s-ind"></span></div>
+              <div class="th-cell" data-col="album" onclick="toggleSort('album')">Альбом <span class="s-ind"></span></div>
+              <div class="th-cell num" data-col="track" onclick="toggleSort('track')">Трек <span class="s-ind"></span></div>
+              <div class="th-cell num" data-col="disc" onclick="toggleSort('disc')">Диск <span class="s-ind"></span></div>
+              <div class="th-cell nosort">Статус</div>
+            </div>
+            <div class="vlist-spacer" id="vspacer"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="inspector">
+      <div class="insp-scroll" id="inspBody">
+        <div class="insp-empty">Выберите один или несколько файлов в списке слева</div>
+      </div>
+      <div class="insp-footer" id="inspFooter">
+        <button class="primary save-btn-main" id="btnSave" disabled onclick="triggerMainSave()">Сохранить</button>
+        <div class="skip-note" id="skipNote" style="display:none"></div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<!-- Modal 1: Add Folder Options (include_subfolders OFF by default) -->
+<div class="modal-backdrop" id="folderModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Добавить папку</h2>
+      <button class="sm" onclick="closeModal('folderModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <label class="chk">
+        <input type="checkbox" id="chkSubfolders">
+        <span>Включать подпапки</span>
+      </label>
+      <div class="field-hint">
+        По умолчанию добавляются только файлы .mp3 из выбранной папки. Символические ссылки на каталоги и незагруженные облачные каталоги не обходятся.
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModal('folderModal')">Отмена</button>
+      <button class="primary" onclick="confirmPickFolder()">Выбрать папку…</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 1b: Dropped Folders Options (asks ONCE per dropped batch, no second path picker) -->
+<div class="modal-backdrop" id="dropFolderModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Добавить перетащенные папки</h2>
+      <button class="sm" onclick="cancelDropSubfolders()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-hint" id="dropFolderHint"></div>
+      <label class="chk">
+        <input type="checkbox" id="chkDropSubfolders">
+        <span>Включать подпапки</span>
+      </label>
+      <div class="field-hint">
+        По умолчанию добавляются только файлы .mp3 на верхнем уровне папок. Символические ссылки и незагруженные облачные каталоги не обходятся.
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="cancelDropSubfolders()">Отмена</button>
+      <button class="primary" onclick="confirmDropSubfolders()">Добавить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 2: Autonumbering -->
+<div class="modal-backdrop" id="autonumModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Автонумерация треков</h2>
+      <button class="sm" onclick="closeModal('autonumModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="field-hint" id="autonumScopeHint"></div>
+      <div class="field-row-2">
+        <div class="field">
+          <label class="flabel">Начальное число</label>
+          <input type="text" inputmode="numeric" id="anStart" value="1" oninput="updateAutonumPreview()">
+        </div>
+        <div class="field">
+          <label class="flabel">Мин. разрядность (1–6)</label>
+          <input type="text" inputmode="numeric" id="anDigits" value="1" oninput="updateAutonumPreview()">
+        </div>
+      </div>
+      <div class="field-hint">Шаг нумерации всегда равен 1. Минимальная разрядность задаёт ширину номера трека.</div>
+      <label class="chk">
+        <input type="checkbox" id="anResetDisc" onchange="updateAutonumPreview()">
+        <span>Начинать заново для каждого диска</span>
+      </label>
+      <label class="chk">
+        <input type="checkbox" id="anSetTotal" onchange="updateAutonumPreview()">
+        <span>Всего = количество выбранных треков</span>
+      </label>
+      <div class="field-hint" id="anTotalHint">Доступно только при начальном числе 1</div>
+      <label class="chk">
+        <input type="checkbox" id="anKeepZeros" checked onchange="updateAutonumPreview()">
+        <span>Сохранять ведущие нули исходных номеров</span>
+      </label>
+      <div id="anError" class="field-hint" role="alert" style="color:var(--warn)"></div>
+      <div id="anPreview" aria-live="polite"></div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModal('autonumModal')">Отмена</button>
+      <button class="primary" id="anApply" disabled onclick="applyAutonumber()">Применить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 3: Shared Migration Summary & Additional Metadata -->
+<div class="modal-backdrop" id="summaryModal">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <div><h2 id="sumTitle">Сводка переноса и сохранения</h2><div class="muted" id="metadataFileName" hidden></div></div>
+      <button class="sm" onclick="closeSummaryModal()">✕</button>
+    </div>
+    <div class="metadata-review" id="metadataReviewBar" hidden>
+      <div class="banner warn">
+        <strong id="metadataReviewText" aria-live="polite"></strong>
+        <div class="banner-btns">
+          <button class="sm" id="metadataReviewButton" onclick="reviewCurrentMetadata()">К вопросу</button>
+          <button class="sm" onclick="focusMetadataSection($('extrasSection').querySelector('summary'))">К категориям</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-body" id="sumBody"></div>
+    <div class="modal-foot" id="sumFoot"></div>
+  </div>
+</div>
+
+<!-- Modal 4: Full Clear Confirmation -->
+<div class="modal-backdrop" id="fullClearModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="fcTitle">Удалить все теги?</h2>
+    </div>
+    <div class="modal-body">
+      <div class="muted" id="fcText">
+        Все метаданные будут удалены целиком; аудиодорожка останется без изменений
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="cancelFullClear()">Отмена</button>
+      <button class="danger-solid" onclick="proceedFullClear()">Удалить и сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 5: Unsaved Changes Confirmation -->
+<div class="modal-backdrop" id="unsavedModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>Несохранённые изменения</h2>
+    </div>
+    <div class="modal-body">
+      <div id="unsavedText">Есть файлы с несохранёнными правками или решениями переноса</div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModal('unsavedModal')">Отмена</button>
+      <button class="danger" onclick="unsavedDiscard()">Отбросить</button>
+      <button class="primary" onclick="unsavedSave()">Сохранить изменения</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 6: Disk Inspector ("Все данные файла") -->
+<div class="modal-backdrop" id="inspectModal">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h2 id="inspModalTitle">Все данные файла</h2>
+      <button class="sm" onclick="closeDiskInspector()">✕</button>
+    </div>
+    <div class="modal-body" id="inspModalBody"></div>
+    <div class="modal-foot">
+      <button class="primary" onclick="closeDiskInspector()">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 7: Add / Save Report -->
+<div class="modal-backdrop" id="syltModal">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h2>Синхронизированный текст</h2>
+      <button class="sm" aria-label="Закрыть синхронизированный текст" onclick="closeSyltPager()">✕</button>
+    </div>
+    <div class="modal-body"><pre id="syltPageText" class="hex-pre" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></div>
+    <div class="modal-foot">
+      <button id="syltPagePrev" onclick="turnSyltPage(-1)">Назад</button>
+      <button id="syltPageNext" onclick="turnSyltPage(1)">Дальше</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="reportModal">
+  <div class="modal-card medium">
+    <div class="modal-head">
+      <h2 id="repTitle">Отчёт</h2>
+      <button class="sm" onclick="closeModal('reportModal')">✕</button>
+    </div>
+    <div class="modal-body" id="repBody"></div>
+    <div class="modal-foot">
+      <button class="primary" onclick="closeModal('reportModal')">Понятно</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal 8: Paginated Raw Hex / Logical Payload Viewer (reaches exact last byte!) -->
+<div class="modal-backdrop" id="rawSliceModal">
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h2 id="rawSliceTitle">Исходные байты</h2>
+      <button class="sm" onclick="closeModal('rawSliceModal')">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="row-flex" id="rawPagerControls">
+        <div class="seg" id="rawModeSeg">
+          <button id="btnRawModeDisk" class="active" onclick="switchRawMode('rawDiskBytes')">Исходные байты на диске</button>
+          <button id="btnRawModeLogical" onclick="switchRawMode('logicalPayload')">Логическое содержимое</button>
+        </div>
+        <div class="seg" id="rawViewSeg">
+          <button id="btnRawViewHex" class="active" onclick="switchRawView('hex')">Hex</button>
+          <button id="btnRawViewText" onclick="switchRawView('text')">Текст</button>
+        </div>
+        <span class="grow"></span>
+        <span class="pill" id="rawRangePill"></span>
+      </div>
+      <div class="row-flex">
+        <button class="sm" id="btnRawFirst" onclick="rawPageGo('first')">⏮ В начало</button>
+        <button class="sm" id="btnRawPrev" onclick="rawPageGo('prev')">← Назад</button>
+        <button class="sm" id="btnRawNext" onclick="rawPageGo('next')">Вперёд →</button>
+        <button class="sm" id="btnRawLast" onclick="rawPageGo('last')">В конец ⏭</button>
+        <span class="field-hint" id="rawModeHint"></span>
+      </div>
+      <pre class="hex-pre" id="rawSliceHex" style="max-height:54vh"></pre>
+    </div>
+    <div class="modal-foot">
+      <button id="btnReopenRaw" hidden onclick="openDiskInspector(currentInspectFileId)">Открыть инспектор заново</button>
+      <button class="primary" onclick="closeModal('rawSliceModal')">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ROW_H = 38;
+const HEAD_H = 36;
+const RAW_PAGE_SIZE = 65536;
+
+let state = {
+  totalFiles: 0, unsavedCount: 0, sortMode: { manual: null },
+  rows: [], selectedIds: [], inspector: null, snapshotPending: 0, snapshotTotal: 0
+};
+let anchorId = null;
+let selectionRequest = 0;
+let pendingSelection = null;
+let workspaceRevision = 0;
+let summaryData = null;
+let summaryPendingAfter = null;
+let pendingFullClear = null;
+let pendingUnsaved = null;
+let currentInspectFileId = null;
+let currentInspectionId = null;
+const syltPager = { request: 0, frameOffset: null, history: [], next: null };
+let currentBusyKind = null;
+
+// Per-field debounce map (ZERO input loss when typing Title + Album close together)
+// Key: `${fileId}:${field}` -> { timer, fn }
+const pendingSingleMap = new Map();
+
+// Live draft shadow for the currently displayed single file so background sync/SnapshotDone
+// NEVER overwrites actively typed characters, cursor position, or newly added blank artist rows!
+let singleDraftShadow = {
+  fileId: null,
+  fields: {},         // field -> string
+};
+
+// Local empty extra editors opened via "+" without writing placeholder values until user enters text!
+// Key: `${fileId}:${logicalKey}` -> { fileId, logicalKey, kind, text }
+const localNewExtras = new Map();
+// Active inline drafts inside existing extra editors in Summary so background updates & close never lose typing!
+// Key: safeId -> { fileId, logicalKey, kind, values, value, dirty }
+const inlineExtraDrafts = new Map();
+
+// Track batch field modes locally bound to the exact old group IDs so switching groups commits to OLD group!
+let batchSelectionKey = '';
+let batchSelectedIds = [];
+let batchState = resetBatchState();
+function resetBatchState() {
+  return Object.fromEntries(['album', 'year', 'disc', 'artists'].map(field => [field, initialBatchField(field)]));
+}
+
+function initialBatchField(field, multi) {
+  const dto = multi?.[field];
+  const common = dto?.mixed ? null : dto?.common;
+  if (field !== 'artists') {
+    const baseline = common ?? '';
+    return { mode: 'keep', explicit: false, baseline, val: baseline };
+  }
+  const baseline = common ?? [];
+  const rows = baseline.map((value, index) => ({ index, value }));
+  if (!rows.length && multi) rows.push(newBatchArtistRow());
+  return { mode: 'keep', explicit: false, baseline, rows, mixed: !!dto?.mixed,
+    targets: multi?.artistTargets, locked: multi?.lockedArtistRows ?? [] };
+}
+
+// Paginated raw hex/text viewer state
+let rawPager = {
+  reqSeq: 1,
+  fileId: null,
+  diskOffset: 0,
+  diskLen: 0,
+  payloadOffset: 0,
+  payloadRawLen: 0,
+  logicalLen: 0,
+  stripUnsync: false,
+  hasLogical: false,
+  mode: 'rawDiskBytes', // 'rawDiskBytes' | 'logicalPayload'
+  view: 'hex',          // 'hex' | 'text'
+  pageOffset: 0,
+  lastResult: null,
+};
+
+// Track collapsible section open state inside Summary so live re-renders keep sections open
+const openSummarySections = new Set();
+const openCoverComparisons = new Set();
+const selectedEncodingSubgroup = new Set(); // "fileId|itemId"
+
+function send(obj) {
+  window.ipc.postMessage(JSON.stringify(obj));
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function jsAttr(v) {
+  return esc(JSON.stringify(v));
+}
+
+function fmtBytes(b) {
+  const u = ['Б', 'КБ', 'МБ', 'ГБ']; let i = 0; b = Math.max(0, Number(b) || 0);
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return (i ? b.toFixed(b < 10 ? 2 : 1) : b.toFixed(0)) + ' ' + u[i];
+}
+
+function fmtDuration(sec) {
+  if (!sec || sec <= 0) return '–';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+const modalFocusStack = [];
+
+function isEditableElement(el) {
+  if (!el) return false;
+  const tag = (el.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA') return !el.disabled && !el.readOnly;
+  if (tag === 'INPUT') {
+    const t = (el.type || 'text').toLowerCase();
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file'].includes(t) && !el.disabled;
+  }
+  return !!el.isContentEditable;
+}
+
+function hasAnyModalOpen() {
+  return !!document.querySelector('.modal-backdrop.on');
+}
+
+function focusMainListIfAvailable() {
+  if (state.rows && state.rows.length > 0 && vlist && vlist.offsetParent !== null) {
+    vlist.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+
+function openModal(id) {
+  const el = $(id);
+  if (!el) return;
+  const wasOpen = el.classList.contains('on');
+  if (!wasOpen) {
+    const cur = document.activeElement;
+    // Save meaningful prior focus (preferring inputs or vlist over transient menu/topbar buttons)
+    let saved = null;
+    if (cur && cur !== document.body && cur !== document.documentElement && !cur.closest('.dropdown-menu')) {
+      saved = cur;
+    } else if (state.rows && state.rows.length > 0) {
+      saved = vlist;
+    }
+    modalFocusStack.push({ id, prevFocus: saved });
+    el.classList.add('on');
+    const card = el.querySelector('.modal-card');
+    if (card) {
+      if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+      card.focus({ preventScroll: true });
+    }
+  }
+}
+
+function closeModal(id) {
+  const el = $(id);
+  if (!el) return;
+  const wasOpen = el.classList.contains('on');
+  el.classList.remove('on');
+  if (!wasOpen) return;
+  if (id === 'rawSliceModal') rawPager.reqSeq += 1;
+
+  let prev = null;
+  for (let i = modalFocusStack.length - 1; i >= 0; i--) {
+    if (modalFocusStack[i].id === id) {
+      prev = modalFocusStack.splice(i, 1)[0].prevFocus;
+      break;
+    }
+  }
+
+  // If another modal is still open beneath this one, focus that modal's card instead of main screen
+  const topModal = document.querySelector('.modal-backdrop.on:last-of-type');
+  if (topModal) {
+    const card = topModal.querySelector('.modal-card');
+    if (card) {
+      if (!card.hasAttribute('tabindex')) card.setAttribute('tabindex', '-1');
+      card.focus({ preventScroll: true });
+    }
+    return;
+  }
+
+  // Returning to main window: restore an editable input if user was typing, otherwise return focus to #vlist!
+  if (prev && document.contains(prev) && prev.offsetParent !== null && !prev.disabled && isEditableElement(prev)) {
+    prev.focus({ preventScroll: true });
+    return;
+  }
+  if (focusMainListIfAvailable()) {
+    return;
+  }
+  if (prev && document.contains(prev) && prev.offsetParent !== null && !prev.disabled) {
+    prev.focus({ preventScroll: true });
+  }
+}
+
+function handleSelectAllShortcut() {
+  const ae = document.activeElement;
+  if (isEditableElement(ae)) {
+    if (typeof ae.select === 'function') {
+      ae.select();
+    } else {
+      try { document.execCommand('selectAll'); } catch (_) {}
+    }
+    return;
+  }
+  if (hasAnyModalOpen()) {
+    return;
+  }
+  if (state.rows && state.rows.length > 0) {
+    try {
+      const sel = window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    } catch (_) {}
+    focusMainListIfAvailable();
+    selectAllRows();
+  }
+}
+
+function handleGlobalEscape() {
+  if ($('syltModal').classList.contains('on')) {
+    closeSyltPager();
+    return true;
+  }
+  if ($('rawSliceModal').classList.contains('on')) {
+    closeModal('rawSliceModal');
+    return true;
+  }
+  if ($('inspectModal').classList.contains('on')) {
+    closeDiskInspector();
+    return true;
+  }
+  if ($('fullClearModal').classList.contains('on')) {
+    cancelFullClear();
+    return true;
+  }
+  if ($('unsavedModal').classList.contains('on')) {
+    closeModal('unsavedModal');
+    return true;
+  }
+  if ($('dropFolderModal').classList.contains('on')) {
+    cancelDropSubfolders();
+    return true;
+  }
+  if ($('folderModal').classList.contains('on')) {
+    closeModal('folderModal');
+    return true;
+  }
+  if ($('autonumModal').classList.contains('on')) {
+    closeModal('autonumModal');
+    return true;
+  }
+  if ($('reportModal').classList.contains('on')) {
+    closeModal('reportModal');
+    return true;
+  }
+  if ($('summaryModal').classList.contains('on')) {
+    closeSummaryModal();
+    return true;
+  }
+  if ($('appMenu').classList.contains('on')) {
+    closeAppMenu();
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') {
+    if (handleGlobalEscape()) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    return;
+  }
+  if (ev.metaKey || ev.ctrlKey) {
+    const k = (ev.key || '').toLowerCase();
+    if (k === 'a') {
+      ev.preventDefault();
+      handleSelectAllShortcut();
+      return;
+    }
+    if (k === 's') {
+      ev.preventDefault();
+      triggerMenuSave();
+      return;
+    }
+    if (!hasAnyModalOpen()) {
+      if (k === 'e' && selectionIds().length > 0) {
+        ev.preventDefault();
+        openMetadata();
+        return;
+      }
+      if (k === 'i' && selectionIds().length === 1) {
+        ev.preventDefault();
+        openSelectedDiskInspector();
+        return;
+      }
+      if (k === 'n' && selectionIds().length > 0) {
+        ev.preventDefault();
+        openAutonumberModal();
+        return;
+      }
+    }
+  }
+});
+
+function toggleAppMenu(e) {
+  e.stopPropagation();
+  flushAllPendingEdits();
+  $('appMenu').classList.toggle('on');
+}
+function closeAppMenu() { $('appMenu').classList.remove('on'); }
+document.addEventListener('click', () => closeAppMenu());
+
+// Prevent WKWebView from navigating on file drag/drop while leaving text drag inside inputs intact!
+document.addEventListener('dragover', (e) => {
+  if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
+    e.preventDefault();
+  }
+});
+document.addEventListener('drop', (e) => {
+  if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
+    e.preventDefault();
+  }
+});
+
+// ============================================================================
+// Pending Edit Flush (Single + Batch + Extras) – ZERO INPUT LOSS!
+// ============================================================================
+
+function scheduleSingleEdit(id, field, fn) {
+  const key = `${id}:${field}`;
+  const prev = pendingSingleMap.get(key);
+  if (prev && prev.timer) clearTimeout(prev.timer);
+  const entry = {
+    fn,
+    timer: setTimeout(() => {
+      pendingSingleMap.delete(key);
+      fn();
+    }, 45),
+  };
+  pendingSingleMap.set(key, entry);
+}
+
+function flushPendingSingleInputs() {
+  if (pendingSingleMap.size === 0) return;
+  const entries = Array.from(pendingSingleMap.values());
+  pendingSingleMap.clear();
+  for (const item of entries) {
+    if (item.timer) clearTimeout(item.timer);
+    item.fn();
+  }
+}
+
+function hasPendingBatchEdits() {
+  return ['album', 'year', 'artists', 'disc'].some(f => batchState[f].mode !== 'keep');
+}
+
+function flushPendingBatchEdits(targetIds) {
+  const ids = targetIds && targetIds.length ? targetIds : batchSelectedIds;
+  if (!ids || !ids.length || !hasPendingBatchEdits()) return false;
+  let applied = 0;
+  const emptyReplacedLabels = [];
+  const fieldLabels = { album: 'Альбом', year: 'Год', disc: 'Номер диска', artists: 'Исполнитель' };
+
+  for (const field of ['album', 'year', 'disc']) {
+    const st = batchState[field];
+    if (st.mode === 'replace') {
+      if (!(st.val || '').trim()) {
+        // NEVER turn empty batch Replace into silent Clear! Keep individual values intact!
+        emptyReplacedLabels.push(fieldLabels[field]);
+        batchState[field] = initialBatchField(field, state.inspector?.multi);
+      } else {
+        send({ cmd: 'applyBatch', ids, field, action: 'replace', value: st.val });
+        applied++;
+      }
+    } else if (st.mode === 'clear') {
+      send({ cmd: 'applyBatch', ids, field, action: 'clear' });
+      applied++;
+    }
+  }
+  const artists = batchState.artists;
+  if (artists.mode === 'replace') {
+    if (emptyBatchReplace('artists')) {
+      emptyReplacedLabels.push(fieldLabels.artists);
+      batchState.artists = initialBatchField('artists', state.inspector?.multi);
+    } else if (artists.explicit || artists.mixed) {
+      const values = artists.rows.map(row => row.value).filter(value => value.trim());
+      send({ cmd: 'applyBatch', ids, field: 'artists', action: 'replace', values });
+      applied++;
+    } else if (artists.targets && artists.targets.length === ids.length &&
+        artists.targets.every((target, index) => target.id === ids[index])) {
+      send({ cmd: 'applyBatchArtistRows', targets: artists.targets, ...batchArtistChanges(artists) });
+      applied++;
+    } else {
+      app.toast('Дождитесь чтения списка исполнителей и повторите правку', 'warn');
+      batchState.artists = initialBatchField('artists', state.inspector?.multi);
+      renderInspector();
+    }
+  } else if (artists.mode === 'clear') {
+    send({ cmd: 'applyBatch', ids, field: 'artists', action: 'clear' });
+    applied++;
+  }
+
+  if (emptyReplacedLabels.length > 0) {
+    app.toast(
+      `Поле «${emptyReplacedLabels.join('», «')}» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите значение или выберите «Очистить»`,
+      'warn'
+    );
+  }
+  if (applied > 0) {
+    batchState = resetBatchState();
+    batchSelectionKey = '';
+  } else if (emptyReplacedLabels.length > 0 && state.inspector && state.inspector.mode === 'multi') {
+    renderInspector();
+  }
+  return applied > 0;
+}
+
+function flushSummaryInlineEditors() {
+  flushListInputs();
+  for (const [key, item] of localNewExtras) {
+    if (!pendingExtraDiscards.has(key) && newExtraValue(item).length) commitNewExtra(key);
+  }
+  // 2. Commit all dirty inline drafts of existing extra editors (genres/composers/comment/lyrics)!
+  if (inlineExtraDrafts.size > 0) {
+    const drafts = Array.from(inlineExtraDrafts.entries());
+    for (const [safeId, dr] of drafts) {
+      if (!dr.dirty || pendingExtraDiscards.has(dr.fileId + ':' + dr.logicalKey)) continue;
+      commitExtraText(dr.fileId, dr.logicalKey, dr.kind, safeId);
+    }
+  }
+}
+
+function flushAllPendingEdits() {
+  flushPendingSingleInputs();
+  if (state.inspector && state.inspector.mode === 'multi' && hasPendingBatchEdits()) {
+    flushPendingBatchEdits(batchSelectedIds.length ? batchSelectedIds : state.selectedIds);
+  }
+  flushSummaryInlineEditors();
+}
+
+// ============================================================================
+// Virtualized 1,000-row table with synchronized header & horizontal scroll
+// ============================================================================
+
+const vlist = $('vlist');
+const vspacer = $('vspacer');
+vlist.addEventListener('scroll', () => renderVisibleRows());
+
+function selectionIds() {
+  return pendingSelection?.ids ?? state.selectedIds;
+}
+
+function syncSelectionControls() {
+  const count = selectionIds().length;
+  for (const id of ['btnUp','btnDown','btnRemove','miExtras','miAutonum','miRemove']) {
+    $(id).disabled = count === 0;
+  }
+  $('miInspect').disabled = count !== 1;
+  $('inspBody').inert = pendingSelection !== null;
+  if (pendingSelection) {
+    $('btnSave').disabled = count === 0;
+    $('btnSave').textContent = 'Сохранить';
+    $('skipNote').style.display = 'none';
+  }
+}
+
+function selectRows(ids) {
+  if ($('summaryModal').classList.contains('on')) return;
+  flushAllPendingEdits();
+  const current = selectionIds();
+  if (ids.length === current.length && ids.every((id,index) => id === current[index])) return;
+  const request = ++selectionRequest;
+  pendingSelection = {ids, request};
+  const selected = new Set(ids);
+  for (const row of vspacer.children) {
+    row.classList.toggle('sel', selected.has(Number(row.dataset.id)));
+  }
+  syncSelectionControls();
+  send({cmd:'select',ids,request});
+}
+
+function acceptWorkspaceRevision(revision) {
+  if (revision == null) return true;
+  if (revision < workspaceRevision) return false;
+  workspaceRevision = revision;
+  return true;
+}
+
+function acceptSelection(ids,inspector,request) {
+  if (pendingSelection && (request ?? 0) < pendingSelection.request) return;
+  pendingSelection = null;
+  state.selectedIds = ids;
+  state.inspector = inspector;
+}
+
+function renderVisibleRows() {
+  const rows = state.rows;
+  const selSet = new Set(selectionIds());
+  const totalH = rows.length * ROW_H;
+  vspacer.style.height = totalH + 'px';
+
+  const scrollTop = Math.max(0, vlist.scrollTop - HEAD_H);
+  const viewH = vlist.clientHeight || 500;
+  const start = Math.max(0, Math.floor(scrollTop / ROW_H) - 6);
+  const end = Math.min(rows.length, Math.ceil((scrollTop + viewH + HEAD_H) / ROW_H) + 6);
+
+  const frag = document.createDocumentFragment();
+  for (let i = start; i < end; i++) {
+    const r = rows[i];
+    const div = document.createElement('div');
+    div.className = 'vrow' + (selSet.has(r.id) ? ' sel' : '');
+    div.style.top = (i * ROW_H) + 'px';
+    div.dataset.idx = String(i);
+    div.dataset.id = String(r.id);
+
+    const dot = r.modified ? '<span class="mod-dot" title="Есть несохранённые правки"></span>' : '';
+    const badge = `<span class="badge ${esc(r.badge.level)}" title="${esc(r.badge.detail)}" onclick="event.stopPropagation(); app.toast(${jsAttr(r.fileName + ': ' + r.badge.detail)}, '${r.badge.level==='err'?'err':r.badge.level==='warn'?'warn':'info'}')">${esc(r.badge.text)}</span>`;
+    div.innerHTML =
+      `<div class="vcell fname" title="${esc(r.path)}">${dot}<span>${esc(r.fileName)}</span></div>` +
+      `<div class="vcell" title="${esc(r.title)}">${esc(r.title)}</div>` +
+      `<div class="vcell" title="${esc(r.artist)}">${esc(r.artist)}</div>` +
+      `<div class="vcell" title="${esc(r.album)}">${esc(r.album)}</div>` +
+      `<div class="vcell num">${esc(r.track)}</div>` +
+      `<div class="vcell num">${esc(r.disc)}</div>` +
+      `<div class="vcell">${badge}</div>`;
+
+    div.addEventListener('mousedown', (ev) => onRowClick(ev, i, r.id));
+    frag.appendChild(div);
+  }
+  vspacer.innerHTML = '';
+  vspacer.appendChild(frag);
+}
+
+function onRowClick(ev, idx, id) {
+  const anchorIdx = state.rows.findIndex(row => row.id === anchorId);
+  let nextSel;
+  if (ev.shiftKey && anchorIdx >= 0 && anchorIdx < state.rows.length) {
+    const lo = Math.min(anchorIdx, idx);
+    const hi = Math.max(anchorIdx, idx);
+    nextSel = state.rows.slice(lo, hi + 1).map(r => r.id);
+  } else if (ev.metaKey || ev.ctrlKey) {
+    const set = new Set(selectionIds());
+    if (set.has(id)) set.delete(id); else set.add(id);
+    nextSel = state.rows.filter(r => set.has(r.id)).map(r => r.id);
+    anchorId = id;
+  } else {
+    nextSel = [id];
+    anchorId = id;
+  }
+  selectRows(nextSel);
+  vlist.focus({ preventScroll: true });
+}
+
+function selectAllRows() {
+  selectRows(state.rows.map(r => r.id));
+}
+
+vlist.addEventListener('keydown', (ev) => {
+  if (!state.rows.length) return;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    ev.preventDefault();
+    const anchorIdx = state.rows.findIndex(row => row.id === anchorId);
+    const cur = anchorIdx >= 0 ? anchorIdx : 0;
+    const next = ev.key === 'ArrowDown' ? Math.min(state.rows.length - 1, cur + 1) : Math.max(0, cur - 1);
+    anchorId = state.rows[next].id;
+    selectRows([anchorId]);
+    const targetY = next * ROW_H;
+    if (targetY < vlist.scrollTop) vlist.scrollTop = targetY;
+    else if (targetY + ROW_H + HEAD_H > vlist.scrollTop + vlist.clientHeight) {
+      vlist.scrollTop = targetY + ROW_H + HEAD_H - vlist.clientHeight;
+    }
+  }
+});
+
+// ============================================================================
+// Sort & Move
+// ============================================================================
+
+function toggleSort(col) {
+  flushAllPendingEdits();
+  let asc = true;
+  if (state.sortMode && state.sortMode.column && state.sortMode.column.column === col) {
+    asc = !state.sortMode.column.ascending;
+  }
+  send({ cmd: 'sort', column: col, ascending: asc });
+}
+
+function moveSel(dir) {
+  if (!selectionIds().length) return;
+  flushAllPendingEdits();
+  send({ cmd: 'moveSelected', direction: dir });
+}
+
+function updateSortIndicators() {
+  const mode = state.sortMode;
+  const cols = document.querySelectorAll('#tblHead .th-cell[data-col]');
+  let pillText = 'Ручной порядок';
+  const labels = { fileName: 'Файл', title: 'Название', artist: 'Исполнитель', album: 'Альбом', track: 'Трек', disc: 'Диск' };
+  cols.forEach(el => {
+    const ind = el.querySelector('.s-ind');
+    if (mode && mode.column && mode.column.column === el.dataset.col) {
+      ind.textContent = mode.column.ascending ? '▲' : '▼';
+      pillText = 'Сортировка: ' + (labels[el.dataset.col] || el.dataset.col) + (mode.column.ascending ? ' ↑' : ' ↓');
+    } else {
+      ind.textContent = '';
+    }
+  });
+  $('orderPill').textContent = pillText;
+}
+
+// ============================================================================
+// Right Inspector (Single & Batch)
+// ============================================================================
+
+const inlineLineBreakHint = String.raw`Переводы строк в этом поле показаны как \n (LF) и \r (CR), обратная косая черта – как \\`;
+const textareaLineBreakHint = String.raw`Возврат каретки показан как \r (CR), обратная косая черта – как \\`;
+const lineBreakEscapes = {'\r':'r','\n':'n','\\':'\\'};
+const escapedLineBreaks = {r:'\r',n:'\n','\\':'\\'};
+
+function displayEditorText(value,mode) {
+  if (!mode) return value;
+  return value.replace(mode === 'inline' ? /[\\\r\n]/g : /[\\\r]/g, char => '\\' + lineBreakEscapes[char]);
+}
+
+function readEditorText(el) {
+  const mode = el.dataset.lineBreaks;
+  if (!mode) return el.value;
+  return el.value.replace(mode === 'inline' ? /\\([\\rn])/g : /\\([\\r])/g, (_, code) => escapedLineBreaks[code]);
+}
+
+function inlineEditorValue(value,sourceHasBreaks) {
+  const mode = sourceHasBreaks || /[\r\n]/.test(value) ? 'inline' : '';
+  return `value="${esc(displayEditorText(value,mode))}"${mode ? ` data-line-breaks="${mode}"` : ''}`;
+}
+
+function effectiveSingleFieldValue(fileId, field, serverValue, activeId) {
+  const key = `${fileId}:${field}`;
+  const inputIdMap = { title: 'fTitle', album: 'fAlbum', year: 'fYear', track: 'fTrack', disc: 'fDisc' };
+  if (singleDraftShadow.fileId === fileId) {
+    if (pendingSingleMap.has(key) && field in singleDraftShadow.fields) {
+      return singleDraftShadow.fields[field];
+    }
+    if (activeId && activeId === inputIdMap[field] && $(activeId)) {
+      return readEditorText($(activeId));
+    }
+  }
+  return serverValue;
+}
+
+// An empty control lives only in this window. Commit a single row by its source ID.
+let listSequence = 0;
+const listControls = new Map();
+const listInputs = new Map();
+const pendingExtraDiscards = new Set();
+const nextListId = () => 'new-' + String(++listSequence).padStart(12,'0');
+function listRows(fileId, key, ids, values, unmatchedIds) {
+  const form = fileId + ':' + key;
+  const rows = ids.map((id,i) => ({id, value: values[i]}));
+  let controls = listControls.get(form) || [];
+  controls = controls.filter(id => !ids.includes(id));
+  for (const draft of listInputs.values()) {
+    if (draft.fileId===fileId && draft.key===key && draft.rowId.startsWith('new-')
+        && !ids.includes(draft.rowId) && !controls.includes(draft.rowId) && draft.value!==null) {
+      rows.push({id:draft.rowId,value:draft.value});
+    }
+  }
+  if (!rows.length && !controls.length) controls.push(nextListId());
+  listControls.set(form, controls);
+  for (const id of controls) rows.push({id, value:''});
+  return rows.flatMap(row => {
+    if (unmatchedIds.includes(row.id)) return [{...row, locked:true}];
+    const draft = listInputs.get(form + ':' + row.id);
+    if (draft && draft.value === null) return [];
+    return [{id:row.id, value:draft?.value ?? row.value}];
+  });
+}
+function acceptListEdit(sequence) {
+  for (const [key,draft] of listInputs) {
+    if (draft.sequence === sequence) listInputs.delete(key);
+  }
+}
+function flushListInputs() {
+  for (const draft of listInputs.values()) {
+    const form = draft.fileId+':'+draft.key;
+    if (draft.sent || pendingExtraDiscards.has(form)) continue;
+    draft.sent = true;
+    if (draft.rowId.startsWith('new-')) {
+      const controls = listControls.get(form) || [];
+      listControls.set(form,controls.filter(id=>id!==draft.rowId));
+    }
+    send({cmd:'editListRow', fileId:draft.fileId, logicalKey:draft.key, rowId:draft.rowId,
+      value:draft.value, sequence:draft.sequence});
+  }
+}
+function listInput(fileId,key,rowId,value) {
+  const draft = {fileId,key,rowId,value,sequence:++listSequence,sent:false};
+  listInputs.set(fileId+':'+key+':'+rowId,draft);
+  if (key==='TPE1' && value) scheduleSingleEdit(fileId,'row-'+rowId,flushListInputs);
+}
+function redrawList(key) {
+  if (key==='TPE1') renderInspector();
+  else renderSummaryModal();
+}
+function addListControl(fileId,key,container) {
+  const form = fileId+':'+key;
+  const controls = listControls.get(form) || [];
+  controls.push(nextListId());
+  listControls.set(form,controls);
+  redrawList(key);
+  const inputs=$(container)?.querySelectorAll('input');
+  inputs?.[inputs.length-1]?.focus();
+}
+function removeListControl(fileId,key,rowId) {
+  const form=fileId+':'+key;
+  const controls=listControls.get(form) || [];
+  if (controls.includes(rowId) && !listInputs.get(form+':'+rowId)?.sent) {
+    listInputs.delete(form+':'+rowId);
+  } else {
+    listInput(fileId,key,rowId,null);
+    flushListInputs();
+  }
+  listControls.set(form,controls.filter(id=>id!==rowId));
+  redrawList(key);
+}
+function listRowHtml(fileId,key,rows,inputPrefix,disabled,sourceLineBreakIds) {
+  return rows.map((row,i) => {
+    const args = fileId + ',' + jsAttr(key) + ',' + jsAttr(row.id);
+    const rowRef = esc(`${fileId}:${key}:${row.id}`);
+    const hasBreaks = sourceLineBreakIds.includes(row.id) || /[\r\n]/.test(row.value);
+    return `<div class="mv-row"><input type="text" id="${inputPrefix}${i}" ${inlineEditorValue(row.value,hasBreaks)}
+      ${disabled || row.locked?'disabled':''} data-list-row="${rowRef}" data-extra-commit="1" aria-label="${key} · значение ${i+1}"
+      oninput="listInput(${args},readEditorText(this))" onchange="flushListInputs()">
+      ${rows.length>1 && !disabled ? `<button class="sm icon-btn" ${row.locked?'disabled':''} title="Удалить значение" onclick="removeListControl(${args})">✕</button>`:''}</div>
+      ${hasBreaks ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+      ${row.locked ? `<div class="field-hint">Строка ждёт решения о несопоставленной правке
+        <button class="sm" onclick="openListReview(${fileId},${jsAttr(key)})">К вопросу</button></div>` : ''}`;
+  }).join('');
+}
+function restoreListFocus(container,id,listRow) {
+  if (!listRow) return $(id);
+  return [...container.querySelectorAll('[data-list-row]')].find(el => el.dataset.listRow === listRow);
+}
+function inspectorReviewBanner(insp) {
+  if (!insp.filesWithMetadataIssues) return '';
+  const fileId = insp.pendingEncodingFileId;
+  const text = fileId != null ? 'Проверьте кодировку исходного текста'
+    : `Требуют решения – ${insp.filesWithMetadataIssues} ${declFiles(insp.filesWithMetadataIssues)}`;
+  const target = fileId != null ? {kind:'encoding', fileId} : {kind:'issues'};
+  const label = fileId != null ? 'Выбрать кодировку' : 'К вопросу';
+  return `<div class="banner warn">
+    <strong>${text}</strong>
+    <div class="banner-btns"><button class="sm" id="inspectorReview"
+      onclick="openInspectorReview(${jsAttr(state.selectedIds)},${jsAttr(target)})">${label}</button></div>
+  </div>`;
+}
+
+function renderInspector() {
+  if (pendingSelection) return;
+  const insp = state.inspector;
+  const body = $('inspBody');
+  const activeEl = document.activeElement;
+  const activeId = activeEl && body.contains(activeEl) ? activeEl.id : null;
+  const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+  const selEnd = activeEl && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+
+  if (!insp || insp.mode === 'none') {
+    singleDraftShadow = { fileId: null, fields: {} };
+    batchSelectionKey = '';
+    batchSelectedIds = [];
+    batchState = resetBatchState();
+    body.innerHTML = '<div class="insp-empty">Выберите один или несколько файлов в списке слева</div>';
+    renderSaveFooter(null);
+    return;
+  }
+
+  if (insp.mode === 'single' && insp.single) {
+    const s = insp.single;
+    if (singleDraftShadow.fileId !== s.id) {
+      singleDraftShadow = { fileId: s.id, fields: {} };
+    }
+    batchSelectionKey = '';
+    batchSelectedIds = [];
+    batchState = resetBatchState();
+
+    const disabled = !!s.fsRestriction;
+    const errFor = (fld) => s.inputErrors.find(e => e.field === fld);
+    const v1Tag = (on) => on ? '<span class="v1-tag" title="Значение взято из ID3v1 – может быть обрезано (30 байт) или устареть">ID3v1 · может быть обрезано</span>' : '';
+
+    const valTitle = effectiveSingleFieldValue(s.id, 'title', s.title, activeId);
+    const valAlbum = effectiveSingleFieldValue(s.id, 'album', s.album, activeId);
+    const valYear = effectiveSingleFieldValue(s.id, 'year', s.year, activeId);
+    const valTrack = effectiveSingleFieldValue(s.id, 'track', s.track, activeId);
+    const valDisc = effectiveSingleFieldValue(s.id, 'disc', s.disc, activeId);
+    const artists = listRows(s.id,'TPE1',s.artistRowIds,s.artists,s.unmatchedArtistRowIds);
+
+    let html = `
+      <div class="insp-title">
+        <div class="name">${esc(s.fileName)}</div>
+        <div class="meta">${fmtBytes(s.fileSize)}${s.durationSecs ? ' · ' + fmtDuration(s.durationSecs) : ''}${s.bitrateKbps ? ' · ' + s.bitrateKbps + ' кбит/с' : ''}</div>
+      </div>`;
+
+    if (s.fsRestriction) {
+      html += `<div class="banner err">
+        <div><strong>Не поддерживается / недоступен:</strong> ${esc(s.fsRestriction)}</div>
+        <div class="banner-btns"><button class="sm" onclick="reloadFiles([${s.id}], false)">Перечитать</button></div>
+      </div>`;
+    }
+    if (s.externallyModified) {
+      html += `<div class="banner warn">
+        <div><strong>Файл изменён вне редактора</strong> – выберите способ перечитывания:</div>
+        <div class="banner-btns">
+          <button class="sm primary" onclick="reloadFiles([${s.id}], true)">Перечитать и применить мои правки</button>
+          <button class="sm" onclick="reloadFiles([${s.id}], false)">Перечитать и отбросить</button>
+          <button class="sm" onclick="app.toast('Черновик оставлен без записи – можно вернуться позже', 'info')">Оставить пока</button>
+        </div>
+      </div>`;
+    }
+    if (s.unsupportedReasons && s.unsupportedReasons.length) {
+      html += `<div class="banner err"><div>${s.unsupportedReasons.map(esc).join('<br>')}</div></div>`;
+    }
+    html += inspectorReviewBanner(insp);
+
+    // 1. Title
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel" for="fTitle">Название трека</label>${v1Tag(s.titleFromId3v1)}</div>
+      <input type="text" id="fTitle" ${inlineEditorValue(valTitle,s.titleSourceLineBreaks)} ${disabled?'disabled':''}
+        oninput="onSingleTextInput(${s.id}, 'title', readEditorText(this))">
+      ${s.titleSourceLineBreaks || /[\r\n]/.test(valTitle) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    </div>`;
+
+    // 2. Artists (multi-value rows)
+    html += `<div class="field">
+      <div class="field-head">
+        <label class="flabel">Исполнитель</label>
+        <div class="row-flex">${v1Tag(s.artistsFromId3v1)}
+          ${!disabled ? `<button class="sm" onclick="addListControl(${s.id},'TPE1','singleArtistsList')">+ Значение</button>` : ''}
+          ${!disabled && s.artists.length ? `<button class="sm danger" ${s.unmatchedArtistRowIds.length?'disabled':''} onclick="flushListInputs(); listControls.delete('${s.id}:TPE1'); send({cmd:'editSingle',id:${s.id},field:'artists',action:'clear'})">Очистить</button>` : ''}
+        </div>
+      </div>
+      <div class="mv-list" id="singleArtistsList">
+        ${listRowHtml(s.id,'TPE1',artists,'fArtist_',disabled,s.artistSourceLineBreakIds)}
+      </div>
+    </div>`;
+
+    // 3. Album
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel" for="fAlbum">Альбом</label>${v1Tag(s.albumFromId3v1)}</div>
+      <input type="text" id="fAlbum" ${inlineEditorValue(valAlbum,s.albumSourceLineBreaks)} ${disabled?'disabled':''}
+        oninput="onSingleTextInput(${s.id}, 'album', readEditorText(this))">
+      ${s.albumSourceLineBreaks || /[\r\n]/.test(valAlbum) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    </div>`;
+
+    // 4. Year (+ full date note + clear semantics)
+    const yErr = errFor('year');
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel" for="fYear">Год</label>${v1Tag(s.yearFromId3v1)}</div>
+      <input type="text" id="fYear" class="${yErr?'invalid':''}" value="${esc(valYear)}" placeholder="Например, 2024" ${disabled?'disabled':''}
+        oninput="onSingleTextInput(${s.id}, 'year', this.value)">
+      ${s.fullDate ? `<div class="field-hint">Полная дата: <strong>${esc(s.fullDate)}</strong> – при замене года остальные части сохраняются, при очистке удаляется вся дата</div>` : ''}
+      ${s.restrictedSourceDate ? `<div class="field-hint">Исходная дата <strong>${esc(s.restrictedSourceDate)}</strong> – при исключении она целиком удаляется из итогового тега</div>` : ''}
+      ${yErr ? `<div class="field-err">
+        <span>${esc(yErr.message)}</span>
+        ${yErr.canKeepYearOnly ? `<div><button class="sm" onclick="keepYearOnly(${s.id})">Оставить только год (${esc(s.year)})</button></div>` : ''}
+      </div>` : ''}
+    </div>`;
+
+    // 5. Track & Disc
+    const trErr = errFor('track');
+    const dcErr = errFor('disc');
+    html += `<div class="field-row-2">
+      <div class="field">
+        <div class="field-head"><label class="flabel" for="fTrack">Номер трека</label>${v1Tag(s.trackFromId3v1)}</div>
+        <input type="text" id="fTrack" class="${trErr?'invalid':''}" value="${esc(valTrack)}" placeholder="3 или 3/12" ${disabled?'disabled':''}
+          oninput="onSingleTextInput(${s.id}, 'track', this.value)">
+        <div class="field-hint">Номер или «номер/всего»</div>
+      </div>
+      <div class="field">
+        <div class="field-head"><label class="flabel" for="fDisc">Номер диска</label></div>
+        <input type="text" id="fDisc" class="${dcErr?'invalid':''}" value="${esc(valDisc)}" placeholder="1 или 1/2" ${disabled?'disabled':''}
+          oninput="onSingleTextInput(${s.id}, 'disc', this.value)">
+        <div class="field-hint">Номер или «номер/всего»</div>
+      </div>
+    </div>`;
+    if (trErr) html += `<div class="field-err">${esc(trErr.message)}</div>`;
+    if (dcErr) html += `<div class="field-err">${esc(dcErr.message)}</div>`;
+    if (!disabled) {
+      html += `<div><button class="sm" onclick="openAutonumberModal()">Автонумерация…</button></div>`;
+    }
+
+    // 6. Front Cover (type 3 ONLY)
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel">Передняя обложка</label></div>
+      <div class="cover-box">
+        <div class="cover-thumb">
+          ${s.frontCover ? `<img src="${esc(s.frontCover.imgUrl)}" alt="Обложка">` : 'Нет'}
+        </div>
+        <div class="cover-info">
+          <div class="cover-meta">
+            ${s.frontCover
+              ? `<strong>${esc(s.frontCover.mimeType)}</strong> · ${fmtBytes(s.frontCover.byteLen)}<br>${esc(s.frontCover.sourceLabel)}${s.frontCover.description ? ` · «${esc(s.frontCover.description)}»` : ''}`
+              : 'Передняя обложка отсутствует'}
+          </div>
+          ${!disabled ? `<div class="cover-btns">
+            <button class="sm" onclick="flushAllPendingEdits(); send({cmd:'pickFrontCover',ids:[${s.id}]})">${s.frontCover ? 'Заменить…' : 'Добавить…'}</button>
+            ${s.frontCover ? `<button class="sm danger" onclick="flushAllPendingEdits(); send({cmd:'clearFrontCover',ids:[${s.id}]})">Удалить</button>` : ''}
+          </div>` : ''}
+        </div>
+      </div>
+    </div>`;
+
+    body.innerHTML = html;
+
+    if (activeId) {
+      const el = restoreListFocus(body,activeId,activeEl.dataset.listRow);
+      if (el?.tagName === 'INPUT' && !el.disabled) {
+        el.focus();
+        if (selStart !== null && selEnd !== null) {
+          try { el.setSelectionRange(selStart, selEnd); } catch (_) {}
+        }
+      }
+    }
+  } else if (insp.mode === 'multi' && insp.multi) {
+    singleDraftShadow = { fileId: null, fields: {} };
+    const m = insp.multi;
+    const key = state.selectedIds.join(',');
+    if (key !== batchSelectionKey) {
+      batchSelectionKey = key;
+      batchSelectedIds = [...state.selectedIds];
+      batchState = resetBatchState();
+    }
+    for (const field of ['album', 'year', 'disc', 'artists']) {
+      const st = batchState[field];
+      const hasExtraRows = field === 'artists' && st.rows.length > Math.max(1, st.baseline.length);
+      if (st.mode === 'keep' && !hasExtraRows) batchState[field] = initialBatchField(field, m);
+    }
+
+    let html = `
+      <div class="insp-title">
+        <div class="name">Выбрано файлов: ${m.count}</div>
+        <div class="meta">Пакетное редактирование · измените только нужные поля</div>
+      </div>`;
+
+    if (insp.anyExternallyModified) {
+      html += `<div class="banner warn">
+        <div><strong>Изменены извне:</strong> ${insp.externallyModifiedIds.length} ${declFiles(insp.externallyModifiedIds.length)}</div>
+        <div class="banner-btns">
+          <button class="sm primary" onclick="reloadFiles(${JSON.stringify(insp.externallyModifiedIds)}, true)">Перечитать и применить правки</button>
+          <button class="sm" onclick="reloadFiles(${JSON.stringify(insp.externallyModifiedIds)}, false)">Перечитать и отбросить</button>
+        </div>
+      </div>`;
+    }
+    if (insp.anyRestrictedReloadable) {
+      html += `<div class="banner err">
+        <div><strong>Недоступны / заглушки:</strong> ${insp.restrictedReloadableIds.length} ${declFiles(insp.restrictedReloadableIds.length)}</div>
+        <div class="banner-btns">
+          <button class="sm" onclick="reloadFiles(${JSON.stringify(insp.restrictedReloadableIds)}, false)">Перечитать выбранные</button>
+        </div>
+      </div>`;
+    }
+
+    html += inspectorReviewBanner(insp);
+    // Track Autonumbering button (Title & manual Track disabled in batch mode)
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel">Название и номер трека</label></div>
+      <div class="field-hint">При групповом выборе название и ручной номер трека недоступны</div>
+      <div><button class="sm primary" onclick="openAutonumberModal()">Автонумерация выбранных (${m.count})…</button></div>
+    </div>`;
+
+    html += renderBatchArtistsField();
+    html += renderBatchTextField('album', 'Альбом', m.album, 'Альбом');
+    html += renderBatchTextField('year', 'Год', m.year, 'Например, 2024', 'Очистка удалит всю дату (TDRC) у выбранных файлов');
+    html += renderBatchTextField('disc', 'Номер диска', m.disc, '1 или 1/2', 'Номер или «номер/всего», без автоподстановки');
+
+    const hasPendingBatch = hasPendingBatchEdits();
+    html += `<div class="row-flex">
+      <button class="sm primary" id="btnApplyBatch" ${hasPendingBatch ? '' : 'disabled'} onclick="commitStagedBatchEdits()">Применить правки к ${m.count} ${declFiles(m.count, 'dative')}</button>
+      ${hasPendingBatch ? `<button class="sm" onclick="batchState=resetBatchState(); renderInspector()">Сбросить форму</button>` : ''}
+    </div>`;
+
+    // Batch Front Cover
+    html += `<div class="field">
+      <div class="field-head"><label class="flabel">Передняя обложка (пачкой)</label></div>
+      <div class="cover-box">
+        <div class="cover-thumb">
+          ${m.frontCoverCommonUrl ? `<img src="${esc(m.frontCoverCommonUrl)}" alt="">` : '–'}
+        </div>
+        <div class="cover-info">
+          <div class="cover-meta">${esc(m.frontCoverSummary)}</div>
+          <div class="cover-btns">
+            <button class="sm" onclick="flushAllPendingEdits(); send({cmd:'pickFrontCover',ids:state.selectedIds})">Заменить у всех…</button>
+            <button class="sm danger" onclick="flushAllPendingEdits(); send({cmd:'clearFrontCover',ids:state.selectedIds})">Удалить у всех</button>
+          </div>
+        </div>
+      </div>
+      <div class="field-hint">Замена и удаление затрагивают только передние обложки; буклеты и задние стороны сохраняются</div>
+    </div>`;
+
+    body.innerHTML = html;
+    if (activeId && $(activeId)) {
+      const el = $(activeId);
+      if (el.tagName === 'INPUT') {
+        el.focus();
+        if (selStart !== null && selEnd !== null) {
+          try { el.setSelectionRange(selStart, selEnd); } catch (_) {}
+        }
+      }
+    }
+  }
+
+  renderSaveFooter(insp.savePlan);
+}
+
+function renderBatchSeg(field, mode) {
+  return `<div class="seg" id="bseg_${field}">
+    <button class="${mode==='keep'?'active':''}" onclick="setBatchMode('${field}','keep')">Не менять</button>
+    <button class="${mode==='replace'?'active rep':''}" onclick="setBatchMode('${field}','replace')">Заменить</button>
+    <button class="${mode==='clear'?'active clr':''}" onclick="setBatchMode('${field}','clear')">Очистить</button>
+  </div>`;
+}
+
+function renderBatchTextField(field, label, dto, placeholder, hint) {
+  const st = batchState[field];
+  const ph = dto.mixed && st.mode === 'keep' ? 'Разные значения' : placeholder;
+  const val = st.mode === 'clear' ? '' : st.val;
+  const hasBreaks = /[\r\n]/.test(st.baseline);
+  return `<div class="field">
+    <div class="field-head"><label class="flabel">${esc(label)}</label>${renderBatchSeg(field, st.mode)}</div>
+    <input type="text" id="bf_${field}" ${inlineEditorValue(val, hasBreaks)} placeholder="${esc(ph)}" data-batch-placeholder="${esc(placeholder)}"
+      ${st.mode==='clear' ? 'disabled' : ''}
+      oninput="onBatchTextInput('${field}', readEditorText(this))">
+    ${hasBreaks || /[\r\n]/.test(val) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    <div class="field-hint" id="bwarn_${field}" style="color:var(--warn);display:${emptyBatchReplace(field)?'block':'none'}">Введите значение для замены или выберите «Очистить» для удаления</div>
+    ${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}
+  </div>`;
+}
+
+function renderBatchArtistsField() {
+  const st = batchState.artists;
+  const ph = st.mixed && st.mode === 'keep' ? 'Разные значения' : 'Исполнитель';
+  const rows = st.mode === 'clear' ? [{ value: '' }] : st.rows;
+  const hasBreaks = row => /[\r\n]/.test(st.baseline[row.index] ?? '');
+  return `<div class="field">
+    <div class="field-head"><label class="flabel">Исполнитель</label>${renderBatchSeg('artists', st.mode)}</div>
+    <div class="mv-list" id="batchArtistsList">
+      ${rows.map((row, i) => {
+        const locked = !st.explicit && st.locked.includes(row.index);
+        return `<div class="mv-row">
+        <input type="text" id="bf_artist_${i}" ${inlineEditorValue(row.value, hasBreaks(row))} placeholder="${esc(i===0?ph:'Дополнительный исполнитель')}"
+          ${st.mode==='clear'||locked?'disabled':''}
+          oninput="onBatchArtistInput(${i}, readEditorText(this))">
+        ${rows.length > 1 && st.mode!=='clear' && !locked ? `<button class="sm icon-btn" onclick="removeBatchArtistRow(${i})">✕</button>` : ''}
+      </div>`;
+      }).join('')}
+    </div>
+    ${rows.some(row => hasBreaks(row) || /[\r\n]/.test(row.value)) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    <div class="field-hint" id="bwarn_artists" style="color:var(--warn);display:${emptyBatchReplace('artists')?'block':'none'}">Введите исполнителя для замены или выберите «Очистить» для удаления</div>
+    ${st.mode!=='clear' ? `<div><button class="sm" onclick="addBatchArtistRow()">+ Значение</button></div>` : ''}
+  </div>`;
+}
+
+function emptyBatchReplace(field) {
+  const st = batchState[field];
+  return st.mode === 'replace' && (field === 'artists'
+    ? st.rows.every(row => !row.value.trim())
+    : !st.val.trim());
+}
+
+function syncBatchFieldMode(field) {
+  const st = batchState[field];
+  const input = $(field === 'artists' ? 'bf_artist_0' : `bf_${field}`);
+  if (input) {
+    const mixed = field === 'artists' ? st.mixed : state.inspector?.multi?.[field]?.mixed;
+    input.placeholder = st.mode === 'keep' && mixed ? 'Разные значения'
+      : field === 'artists' ? 'Исполнитель' : input.dataset.batchPlaceholder;
+  }
+  const seg = $(`bseg_${field}`);
+  if (seg) {
+    const btns = seg.querySelectorAll('button');
+    if (btns.length === 3) {
+      btns[0].className = st.mode === 'keep' ? 'active' : '';
+      btns[1].className = st.mode === 'replace' ? 'active rep' : '';
+      btns[2].className = st.mode === 'clear' ? 'active clr' : '';
+    }
+  }
+  const warnEl = $(`bwarn_${field}`);
+  if (warnEl) {
+    warnEl.style.display = emptyBatchReplace(field) ? 'block' : 'none';
+  }
+  const applyBtn = $('btnApplyBatch');
+  if (applyBtn) applyBtn.disabled = !hasPendingBatchEdits();
+}
+
+function setBatchMode(field, mode) {
+  if (mode !== 'replace' || batchState[field].mode === 'clear') {
+    batchState[field] = initialBatchField(field, state.inspector.multi);
+  }
+  const st = batchState[field];
+  st.explicit = mode !== 'keep';
+  st.mode = mode;
+  renderInspector();
+}
+
+function onBatchTextInput(field, val) {
+  const st = batchState[field];
+  st.mode = st.explicit || val !== st.baseline ? 'replace' : 'keep';
+  st.val = val;
+  syncBatchFieldMode(field);
+}
+
+function newBatchArtistRow() {
+  return { id: nextListId(), value: '' };
+}
+
+function batchArtistChanges(st) {
+  const sourceRows = new Map(st.rows.filter(row => row.index != null).map(row => [row.index, row.value]));
+  const changes = st.baseline.flatMap((original, index) => {
+    const value = sourceRows.get(index) ?? null;
+    return value === original ? [] : [{ index, value }];
+  });
+  const additions = st.rows.filter(row => row.index == null && row.value.trim());
+  return { changes, additions };
+}
+
+function updateBatchArtistsMode(st) {
+  const { changes, additions } = batchArtistChanges(st);
+  st.mode = st.explicit || changes.length || additions.length ? 'replace' : 'keep';
+}
+
+function onBatchArtistInput(idx, val) {
+  const st = batchState.artists;
+  st.rows[idx].value = val;
+  updateBatchArtistsMode(st);
+  syncBatchFieldMode('artists');
+}
+function addBatchArtistRow() {
+  batchState.artists.rows.push(newBatchArtistRow());
+  renderInspector();
+  $('batchArtistsList').querySelector('.mv-row:last-child input')?.focus();
+}
+function removeBatchArtistRow(idx) {
+  const st = batchState.artists;
+  st.rows.splice(idx, 1);
+  if (!st.rows.length) st.rows.push(newBatchArtistRow());
+  updateBatchArtistsMode(st);
+  renderInspector();
+}
+
+function commitStagedBatchEdits() {
+  flushPendingBatchEdits();
+}
+
+// Single-file input handlers (per-field dirty map + shadow preservation)
+function onSingleTextInput(id, field, value) {
+  if (singleDraftShadow.fileId !== id) {
+    singleDraftShadow = { fileId: id, fields: {} };
+  }
+  singleDraftShadow.fields[field] = value;
+  scheduleSingleEdit(id, field, () => {
+    send({ cmd: 'editSingle', id, field, action: 'set', value });
+  });
+}
+
+function keepYearOnly(id) {
+  flushPendingSingleInputs();
+  send({ cmd: 'editSingle', id, field: 'year', action: 'keepYearOnly' });
+}
+
+function renderSaveFooter(plan) {
+  const btn = $('btnSave');
+  const note = $('skipNote');
+  if (!plan || !plan.selectedIds.length) {
+    btn.disabled = true;
+    btn.textContent = 'Сохранить';
+    note.style.display = 'none';
+    return;
+  }
+
+  const N = plan.selectedIds.length;
+  const M = plan.readyToWriteIds.length;
+  const U = plan.unchangedIds.length;
+  const K = plan.notReadyIds.length;
+
+  if (plan.requiresSummary) {
+    btn.disabled = false;
+    btn.textContent = `Проверить и сохранить – ${N} ${declFiles(N)}`;
+    note.style.display = 'block';
+    note.innerHTML = `Откроется общая сводка переноса для ${N} ${declFiles(N, 'genitive')} (готовы: ${M}, без изменений: ${U}, требуют решения/пропуска: ${K})`;
+    return;
+  }
+
+  if (K > 0 && M > 0) {
+    btn.disabled = false;
+    btn.textContent = `Сохранить готовые – ${M}, пропустить ${K}`;
+  } else if (K === 0 && M > 0) {
+    btn.disabled = false;
+    btn.textContent = M === 1 ? 'Сохранить' : `Сохранить ${M} ${declFiles(M)}`;
+  } else if (M === 0 && U > 0 && K === 0) {
+    btn.disabled = false;
+    btn.textContent = 'Сохранить (без изменений)';
+  } else {
+    btn.disabled = true;
+    btn.textContent = 'Сохранить недоступно';
+  }
+
+  if (plan.notReadyReasons && plan.notReadyReasons.length) {
+    note.style.display = 'block';
+    note.innerHTML = `<details><summary>Будет пропущено файлов: ${plan.notReadyReasons.length} (причины)</summary><ul>` +
+      plan.notReadyReasons.map(([, name, why]) => `<li><strong>${esc(name)}</strong>: ${esc(why)}</li>`).join('') +
+      `</ul></details>`;
+  } else if (U > 0 && M > 0) {
+    note.style.display = 'block';
+    note.textContent = `Без изменений: ${U} ${declFiles(U)} (не будут перезаписаны)`;
+  } else {
+    note.style.display = 'none';
+  }
+}
+
+function countForm(n, one, few, many) {
+  const last = n % 10, lastTwo = n % 100;
+  if (last === 1 && lastTwo !== 11) return one;
+  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return few;
+  return many;
+}
+
+function declFiles(n, grammaticalCase) {
+  // After a compound number ending in 2–4, these oblique cases use the plural.
+  const singular = n % 10 === 1 && n % 100 !== 11;
+  if (grammaticalCase === 'dative') return singular ? 'файлу' : 'файлам';
+  if (grammaticalCase === 'genitive') return singular ? 'файла' : 'файлов';
+  return countForm(n, 'файл', 'файла', 'файлов');
+}
+
+// ============================================================================
+// Actions & Modals
+// ============================================================================
+
+function uiPickFiles() { flushAllPendingEdits(); send({ cmd: 'pickFiles' }); }
+function openFolderModal() { flushAllPendingEdits(); $('chkSubfolders').checked = false; openModal('folderModal'); }
+function confirmPickFolder() {
+  const inc = $('chkSubfolders').checked;
+  closeModal('folderModal');
+  send({ cmd: 'pickFolder', includeSubfolders: inc });
+}
+let dropSubfolderRequestId = null;
+function respondToDropSubfolders(cmd, extra = {}) {
+  if (dropSubfolderRequestId === null) return;
+  const requestId = dropSubfolderRequestId;
+  dropSubfolderRequestId = null;
+  closeModal('dropFolderModal');
+  send({ cmd, requestId, ...extra });
+}
+function confirmDropSubfolders() {
+  respondToDropSubfolders('confirmDropSubfolders', { includeSubfolders: $('chkDropSubfolders').checked });
+}
+function cancelDropSubfolders() {
+  respondToDropSubfolders('cancelDropSubfolders');
+}
+
+function cancelActiveBusy() {
+  if (currentBusyKind === 'save') send({ cmd: 'cancelSave' });
+  else if (currentBusyKind === 'import') send({ cmd: 'cancelImport' });
+  else send({ cmd: 'cancelOperation' });
+}
+
+function requestRemoveSelected() {
+  const ids = selectionIds();
+  if (!ids.length) return;
+  flushAllPendingEdits();
+  send({ cmd: 'requestRemove', ids });
+}
+function reloadFiles(ids, reapplyEdits) {
+  flushAllPendingEdits();
+  send({ cmd: 'reloadFiles', ids, reapplyEdits });
+}
+
+function triggerMenuSave() {
+  // Never bypass an open confirmation or Summary modal with Cmd+S!
+  if (pendingMetadataOpen || $('fullClearModal').classList.contains('on')
+      || $('unsavedModal').classList.contains('on')
+      || $('dropFolderModal').classList.contains('on')) {
+    return;
+  }
+  if (summaryData != null && $('summaryModal').classList.contains('on')) {
+    flushSummaryInlineEditors();
+    if (summaryData.forSave) {
+      confirmSaveFromSummary();
+    } else {
+      app.toast('Нажмите «Готово», чтобы закрыть дополнительные метаданные перед сохранением', 'info');
+    }
+    return;
+  }
+  triggerMainSave();
+}
+
+function triggerMainSave() {
+  const ids = selectionIds();
+  flushAllPendingEdits();
+  if (!ids.length) return;
+  send({ cmd: 'startSave', ids, fromSummary: false, confirmedFullClear: false });
+}
+
+// Autonumber Modal
+let autonumberRequest = 0;
+let autonumberPreview = null;
+let applyAfterPreview = null;
+
+function openAutonumberModal() {
+  const ids = selectionIds();
+  if (!ids.length) return;
+  flushAllPendingEdits();
+  $('autonumScopeHint').textContent = `Выбрано файлов: ${ids.length}. Используется текущий видимый порядок списка`;
+  $('anStart').value = '1';
+  $('anDigits').value = '1';
+  $('anResetDisc').checked = false;
+  $('anSetTotal').checked = false;
+  $('anKeepZeros').checked = true;
+  openModal('autonumModal');
+  updateAutonumPreview();
+}
+
+function readAutonumberOptions() {
+  const startText = $('anStart').value;
+  const widthText = $('anDigits').value;
+  const start = /^\d+$/.test(startText) ? Number(startText) : NaN;
+  const minDigits = /^\d+$/.test(widthText) ? Number(widthText) : NaN;
+  const total = $('anSetTotal');
+  total.disabled = start !== 1 && !total.checked;
+  if (!Number.isSafeInteger(start) || start < 1 || start > 4294967295) {
+    return {error: 'Введите начальный номер от 1 до 4294967295 целым числом'};
+  }
+  if (!Number.isInteger(minDigits) || minDigits < 1 || minDigits > 6) {
+    return {error: 'Введите разрядность от 1 до 6 целым числом'};
+  }
+  if (total.checked && start !== 1) {
+    return {error: 'При включённом «Всего» начальный номер должен быть равен 1'};
+  }
+  return {options: {
+    start,
+    minDigits,
+    resetPerDisc: $('anResetDisc').checked,
+    setTotal: total.checked,
+    keepLeadingZeros: $('anKeepZeros').checked,
+  }};
+}
+
+function updateAutonumPreview() {
+  const request = ++autonumberRequest;
+  autonumberPreview = null;
+  applyAfterPreview = null;
+  $('anApply').disabled = true;
+  $('anPreview').textContent = '';
+  const {options, error} = readAutonumberOptions();
+  $('anError').textContent = error || '';
+  if (error) return;
+  const ids = [...selectionIds()];
+  const key = JSON.stringify({ids, options});
+  autonumberPreview = {key, ids, options, result: null};
+  send({cmd: 'previewAutonumber', ids, options, request});
+}
+
+function applyAutonumber() {
+  if (!$('autonumModal').classList.contains('on')) return;
+  const {options, error} = readAutonumberOptions();
+  if (error) {
+    updateAutonumPreview();
+    return;
+  }
+  const key = JSON.stringify({ids: selectionIds(), options});
+  if (!autonumberPreview || autonumberPreview.key !== key || !autonumberPreview.result) {
+    // Keyboard or accessibility actions can request application before the next preview arrives.
+    updateAutonumPreview();
+    applyAfterPreview = autonumberRequest;
+    return;
+  }
+  const {ids, result} = autonumberPreview;
+  if (!result.canApply) return;
+  $('anApply').disabled = true;
+  send({cmd: 'autonumber', ids, options, fingerprint: result.fingerprint, request: autonumberRequest});
+}
+
+// Summary / Additional Metadata Modal
+let pendingMetadataOpen = null;
+
+function openMetadata(target = null) {
+  const ids = selectionIds();
+  if (!ids.length || pendingMetadataOpen || hasAnyModalOpen()) return;
+  if (target?.fileId != null && !ids.includes(target.fileId)) return;
+  flushAllPendingEdits();
+  localNewExtras.clear();
+  inlineExtraDrafts.clear();
+  pendingMetadataOpen = {ids, target};
+  summaryPendingAfter = null;
+  send({ cmd: 'openSummary', ids, forSave: false });
+}
+
+function openInspectorReview(ids, target) {
+  const current = selectionIds();
+  if (pendingSelection || ids.length !== current.length || ids.some((id,i) => id !== current[i])) return;
+  openMetadata(target);
+}
+
+function openListReview(fileId,key) {
+  const target = {kind:'list', fileId, key};
+  if ($('summaryModal').classList.contains('on')) focusMetadataReview(target);
+  else openInspectorReview(state.selectedIds, target);
+}
+
+function focusMetadataSection(target) {
+  if (!target) return;
+  const section = target.closest('details');
+  section.open = true;
+  if (section.dataset.section) openSummarySections.add(section.dataset.section);
+  target.scrollIntoView({block:'center'});
+  target.focus({preventScroll:true});
+}
+
+function focusMetadataReview(target) {
+  const section = $('metadataDecisions');
+  if (!section || !summaryData || (target.fileId != null && !summaryData.files.some(f => f.id === target.fileId))) return;
+  let destination;
+  if (target.kind === 'list') {
+    destination = $(`listReview_${target.fileId}_${target.key}`);
+  } else if (target.kind === 'encoding') {
+    destination = section.querySelector(`.enc-card[data-file-id="${target.fileId}"][data-unresolved]`);
+  } else {
+    destination = section.querySelector('[data-unresolved]');
+  }
+  focusMetadataSection(destination);
+}
+
+function reviewCurrentMetadata() {
+  const encoding = summaryData.files.length === 1 && summaryData.encodingItems.some(row => !row.item.confirmed);
+  focusMetadataReview(encoding ? {kind:'encoding', fileId:summaryData.files[0].id} : {kind:'issues'});
+}
+
+function discardExtraDraft(button,fileId,key,reviewToken) {
+  pendingExtraDiscards.add(fileId + ':' + key);
+  button.disabled = true;
+  send({cmd:'resolveReloadMismatch',fileId,logicalKey:key,reviewToken,applyAsNew:false});
+}
+
+function finishExtraDiscard(fileId,key,applied) {
+  const form = fileId + ':' + key;
+  pendingExtraDiscards.delete(form);
+  if (!applied) return;
+  listControls.delete(form);
+  localNewExtras.delete(form);
+  for (const [id,draft] of listInputs) {
+    if (draft.fileId === fileId && draft.key === key) listInputs.delete(id);
+  }
+  for (const [id,draft] of inlineExtraDrafts) {
+    if (draft.fileId === fileId && draft.logicalKey === key) inlineExtraDrafts.delete(id);
+  }
+}
+
+function closeSummaryModal() {
+  flushSummaryInlineEditors();
+  summaryData = null;
+  pendingMetadataOpen = null;
+  summaryPendingAfter = null;
+  localNewExtras.clear();
+  inlineExtraDrafts.clear();
+  openCoverComparisons.clear();
+  closeModal('summaryModal');
+  if (!hasAnyModalOpen()) focusMainListIfAvailable();
+  send({ cmd: 'closeSummary' });
+}
+
+function toggleCoverComparison(key) {
+  if (openCoverComparisons.has(key)) openCoverComparisons.delete(key);
+  else openCoverComparisons.add(key);
+  renderSummaryModal();
+}
+
+function toggleSectionState(id, el) {
+  if (!el.isConnected) return;
+  if (el.open) openSummarySections.add(id);
+  else openSummarySections.delete(id);
+}
+
+function showSplitReview() {
+  const section = $('splitReview');
+  if (section) {
+    section.open = true;
+    section.scrollIntoView();
+  }
+}
+
+function renderSummaryModal() {
+  const d = summaryData;
+  if (!d) return;
+
+  // Preserve active input focus, selection & value if a background sync updates Summary while typing!
+  const textEditors = new Map();
+  const sumBodyEl = $('sumBody');
+  const scrollTop = sumBodyEl.scrollTop;
+  const activeEl = document.activeElement;
+  let savedFocus = null;
+  if (activeEl?.id && sumBodyEl.contains(activeEl)) {
+    savedFocus = {
+      id: activeEl.id,
+      listRow: activeEl.dataset.listRow,
+      selStart: activeEl.selectionStart,
+      selEnd: activeEl.selectionEnd,
+    };
+  }
+
+  $('sumTitle').textContent = d.forSave
+    ? `Сводка переноса и сохранения (${d.files.length} ${declFiles(d.files.length)})`
+    : `Дополнительные метаданные и перенос (${d.files.length} ${declFiles(d.files.length)})`;
+  $('metadataFileName').hidden = d.forSave || d.files.length !== 1;
+  $('metadataFileName').textContent = d.files.length === 1 ? d.files[0].fileName : '';
+
+  const p = d.savePlan;
+  const M = p.readyToWriteIds.length;
+  const U = p.unchangedIds.length;
+  const K = p.notReadyIds.length;
+  const E = p.excludedIds.length;
+
+  const unconfirmedEnc = d.encodingItems.filter(x => !x.item.confirmed);
+  const unresolvedConf = d.conflicts.filter(x => x.conflict.blocking && x.conflict.chosenIndex == null);
+  const priorityConf = unresolvedConf.filter(x => x.conflict.kind !== 'dateParts');
+  const unresolvedUnsup = d.unsupportedItems.filter(x => !x.explicitlyExcluded);
+  const totalIssues = new Set([
+    ...unconfirmedEnc.map(x => JSON.stringify([x.fileId, x.item.id])),
+    ...unresolvedConf.map(x => JSON.stringify([x.fileId, x.conflict.id])),
+    ...unresolvedUnsup.map(x => JSON.stringify([x.fileId, x.extraId])),
+    ...d.pictureIssues.map(x => JSON.stringify([x.fileId, x.decision.id])),
+  ]).size;
+  const actionRows = new Set([
+    ...d.unsupportedItems.map(x => JSON.stringify([x.fileId, x.extraId])),
+    ...d.pictureIssues.filter(x => x.excludeExtraId)
+      .map(x => JSON.stringify([x.fileId, x.excludeExtraId])),
+  ]);
+
+  const decOpen = openSummarySections.has('secDecisions');
+  const encodingLink = d.files.length === 1 && unconfirmedEnc.length > 0;
+  $('metadataReviewBar').hidden = d.forSave || totalIssues === 0;
+  $('metadataReviewText').textContent = encodingLink ? 'Проверьте кодировку исходного текста' : 'Есть вопросы по исходным данным';
+  $('metadataReviewButton').textContent = encodingLink ? 'Выбрать кодировку' : 'К вопросу';
+
+  let html = d.forSave ? `
+    <div class="kpi-grid">
+      <div class="kpi-box accent"><div class="num">${M}</div><div class="lbl">Готовы к записи</div></div>
+      <div class="kpi-box"><div class="num">${U}</div><div class="lbl">Без изменений</div></div>
+      <div class="kpi-box ${K?'warn':''}"><div class="num">${K}</div><div class="lbl">Требуют решения / неготовы</div></div>
+      <div class="kpi-box"><div class="num">${E}</div><div class="lbl">Исключены из записи</div></div>
+    </div>` : '';
+
+  // Section 1: Requires Decision ("Требует решения")
+  if (totalIssues > 0 || d.encodingItems.length > 0 || d.conflicts.length > 0 || d.unsupportedItems.length > 0) {
+    html += `<details class="sec" id="metadataDecisions" data-section="secDecisions" ${decOpen?'open':''} ontoggle="toggleSectionState('secDecisions', this)">
+      <summary>${totalIssues ? `Нерешённые вопросы <span class="pill warn">${totalIssues}</span>` : 'Решения'}</summary>
+      <div class="sec-body">`;
+
+    if (d.encodingItems.length > 0) {
+      const fids = [...new Set(d.encodingItems.map(x => x.fileId))];
+      html += `<div class="row-flex">
+        <strong>Кодировка исходного текста (${d.encodingItems.length})</strong>
+        <span class="grow"></span>
+        ${unconfirmedEnc.length > 0 ? `<button class="sm primary" onclick="send({cmd:'confirmSuggestedEncodings',ids:${JSON.stringify(fids)}})">Подтвердить предложенные варианты – ${unconfirmedEnc.length} ${countForm(unconfirmedEnc.length, 'запись', 'записи', 'записей')}</button>` : '<span class="pill accent">Все подтверждены</span>'}
+      </div>`;
+      if (d.encodingItems.length > 1) {
+        html += `<div class="row-flex" style="font-size:12px">
+          <span class="muted">Для отмеченных записей задать кодировку:</span>
+          <button class="sm" onclick="applyBulkEncoding('windows1251')">Windows-1251</button>
+          <button class="sm" onclick="applyBulkEncoding('latin1')">Latin-1</button>
+          <button class="sm" onclick="applyBulkEncoding('utf8')">UTF-8</button>
+        </div>`;
+      }
+      for (const row of d.encodingItems) {
+        const key = `${row.fileId}|${row.item.id}`;
+        const cur = row.item.confirmed;
+        const choice = cur || row.item.analysis.suggested;
+        const choiceLabel = row.item.analysis.options.find(option => option.encoding === choice)?.label.split(' (')[0];
+        html += `<div class="enc-card" id="encoding_${esc(key)}" tabindex="-1" data-file-id="${row.fileId}" ${cur?'':'data-unresolved'}>
+          <div class="row-flex">
+            <label class="chk"><input type="checkbox" ${selectedEncodingSubgroup.has(key)?'checked':''} onchange="toggleEncSubgroup('${esc(key)}', this.checked)">
+              <strong>${esc(row.fileName)}</strong> · ${esc(row.item.fieldLabel)} <span class="muted">(${esc(row.item.sourceLabel)})</span>
+            </label>
+            <span class="grow"></span>
+            <span class="pill ${cur?'accent':'warn'}">${cur ? 'Подтверждено: ' + esc(choiceLabel) : 'Предложение: ' + esc(choiceLabel) + ' · ' + esc(row.confidenceLabel)}</span>
+          </div>
+          ${row.item.analysis.unavailableWindows1251 ? '<div class="field-hint">Эти байты недопустимы в Windows-1251. Выберите доступное чтение</div>' : ''}
+          <div class="radio-opts">
+            ${row.item.analysis.options.map(opt => {
+              const isSel = cur === opt.encoding;
+              const isSug = opt.encoding === row.item.analysis.suggested;
+              return `<label class="radio-opt ${isSel?'selected':''}">
+                <input type="radio" name="enc_${esc(row.fileId)}_${esc(row.item.id)}" ${isSel?'checked':''}
+                  onchange="send({cmd:'setEncoding',fileId:${row.fileId},itemId:${jsAttr(row.item.id)},encoding:${jsAttr(opt.encoding)}})">
+                <span><strong>${esc(opt.label)}</strong>${isSug?' <span class="muted">(предложение)</span>':''}: <code>${esc(opt.decoded)}</code></span>
+              </label>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }
+    }
+
+    if (d.conflicts.length > 0) {
+      const priorityTargets = priorityConf.map(row => [row.fileId, row.conflict.id, row.reviewToken, row.conflict.proposedIndex]);
+      html += `<div class="row-flex">
+        <strong>Конфликты источников (${d.conflicts.length})</strong>
+        <span class="grow"></span>
+        ${priorityConf.length > 0 ? `<button class="sm primary" onclick="send({cmd:'acceptProposedConflicts',targets:${jsAttr(priorityTargets)}})">Принять предложенный приоритет – ${priorityConf.length} ${countForm(priorityConf.length, 'вариант', 'варианта', 'вариантов')}</button>` : unresolvedConf.length === 0 ? '<span class="pill accent">Все разрешены</span>' : ''}
+      </div>`;
+      for (const row of d.conflicts) {
+        const c = row.conflict;
+        const coverKey = `${row.fileId}:${c.fingerprint}`;
+        const showCovers = openCoverComparisons.has(coverKey);
+        html += `<div class="conf-card" id="conflict_${row.fileId}_${esc(c.id)}" tabindex="-1" ${c.blocking && c.chosenIndex == null?'data-unresolved':''}>
+          <div class="row-flex">
+            <strong>${esc(row.fileName)}</strong> · ${esc(c.fieldLabel)} <span class="muted">(${esc(c.frameId)})</span>
+            <span class="grow"></span>
+            <span class="pill ${c.chosenIndex!=null || !c.blocking?'accent':'warn'}">${c.chosenIndex!=null?'Разрешён':c.blocking?'Требует выбора':'По приоритету'}</span>
+          </div>
+          <div class="field-hint">${esc(c.reason)}</div>
+          ${row.coverPreviewUrls?.some(Boolean) ? `<div><button class="sm" aria-expanded="${showCovers}"
+            onclick="toggleCoverComparison(${jsAttr(coverKey)})">${showCovers ? 'Скрыть миниатюры' : 'Показать миниатюры'}</button></div>` : ''}
+          <div class="radio-opts">
+            ${c.candidates.map(cand => {
+              const isSel = c.chosenIndex === cand.index;
+              const previewUrl = row.coverPreviewUrls?.[cand.index];
+              const shortHash = cand.cover?.sha256.slice(0, 12);
+              const preview = previewUrl && showCovers
+                ? `<img class="cover-choice-preview" src="${esc(previewUrl)}" alt="${esc(`Передняя обложка – ${cand.sourceLabel}, SHA-256 ${shortHash}`)}"
+                    onerror="this.hidden = true; this.nextElementSibling.hidden = false">
+                   <span class="muted" hidden>Предпросмотр недоступен</span>`
+                : cand.cover && !previewUrl ? ' · <span class="muted">Предпросмотр недоступен</span>' : '';
+              return `<label class="radio-opt ${isSel?'selected':''}">
+                <input type="radio" name="conf_${row.fileId}_${esc(c.id)}" ${isSel?'checked':''}
+                  onchange="send({cmd:'resolveConflict',fileId:${row.fileId},conflictId:${jsAttr(c.id)},chosenIndex:${cand.index},reviewToken:${jsAttr(row.reviewToken)}})">
+                <span><strong>${esc(cand.sourceLabel)}</strong>${cand.isProposed?' <span class="muted">(по приоритету)</span>':''}: ${esc(cand.valuePreview)}${shortHash ? ` · <code>SHA-256 ${esc(shortHash)}</code>` : ''}${preview}</span>
+              </label>`;
+            }).join('')}
+          </div>
+        </div>`;
+      }
+    }
+
+    if (d.apeRemainderFileIds.length > 0 || d.lyrics3FileIds.length > 0) {
+      html += `<div class="row-flex" style="padding:8px 10px;border-radius:10px;background:var(--warn-soft)">
+        <strong>Альтернативные блоки:</strong>`;
+      if (d.apeRemainderFileIds.length > 0) {
+        html += `<span class="pill">Остаток APEv2: ${d.apeRemainderFileIds.length} ${declFiles(d.apeRemainderFileIds.length)}</span>
+          <button class="sm" onclick="excludeShownBlocks('isApeRemainder')">Удалить остаток APEv2 у всех</button>`;
+      }
+      if (d.lyrics3FileIds.length > 0) {
+        html += `<span class="pill">Lyrics3: ${d.lyrics3FileIds.length} ${declFiles(d.lyrics3FileIds.length)}</span>
+          <button class="sm" onclick="excludeShownBlocks('isLyrics3')">Удалить Lyrics3 у всех</button>`;
+      }
+      html += `</div>`;
+    }
+
+    if (d.unsupportedItems.length > 0) {
+      html += `<strong>Неподдерживаемые, зависимые записи и остатки блоков (${d.unsupportedItems.length})</strong>`;
+      html += `<table class="sub-table"><thead><tr><th>Файл</th><th>Запись</th><th>Причина</th><th>Решение</th></tr></thead><tbody>` +
+        d.unsupportedItems.map(u => `<tr id="unsupported_${u.fileId}_${esc(u.extraId)}" tabindex="-1" ${u.explicitlyExcluded?'':'data-unresolved'}>
+          <td>${esc(u.fileName)}</td>
+          <td><strong>${esc(u.displayName)}</strong><br><span class="muted">${esc(u.technicalId)} · ${esc(u.sourceLabel)}</span></td>
+          <td>${esc(u.reason)}</td>
+          <td>
+            <div class="row-flex">
+              ${u.revertTarget ? `<button class="sm" onclick="send({cmd:'revertFieldEdit',fileId:${u.fileId},target:${jsAttr(u.revertTarget)}})">Оставить исходное значение</button>` : ''}
+              <label class="chk"><input type="checkbox" ${u.explicitlyExcluded?'checked':''}
+                onchange="send({cmd:'setExtraIncluded',fileId:${u.fileId},extraId:${jsAttr(u.extraId)},reviewToken:${jsAttr(u.reviewToken)},included:!this.checked})">
+                <span>${u.isId3v1Field ? 'Исключить исходное поле' : u.isId3Block || u.isApeRemainder || u.isLyrics3 ? 'Удалить блок' : 'Исключить кадр'}</span></label>
+            </div>
+          </td>
+        </tr>`).join('') + `</tbody></table>`;
+    }
+
+    if (d.pictureIssues.length > 0) {
+      html += `<strong>Дополнительные ограничения (${d.pictureIssues.length})</strong>`;
+      for (const pi of d.pictureIssues) {
+        const did = pi.decision.id || '';
+        let actionHtml = '';
+        if (did.startsWith('reload_split:') && pi.reloadReviewToken) {
+          const frameId = did.slice('reload_split:'.length);
+          actionHtml = `<div class="banner-btns">
+            ${d.slashItems.some(sl => sl.fileId === pi.fileId && sl.frameId === frameId)
+              ? '<button class="sm" onclick="showSplitReview()">Проверить части</button>' : ''}
+            <button class="sm" onclick="send({cmd:'discardReloadSlashSplit',fileId:${pi.fileId},frameId:${jsAttr(frameId)},reviewToken:${jsAttr(pi.reloadReviewToken)}})">Отбросить разделение</button>
+          </div>`;
+        } else if (did.startsWith('list_rows:')) {
+          const args = `fileId:${pi.fileId},logicalKey:${jsAttr(did)},reviewToken:${jsAttr(pi.reloadReviewToken)}`;
+          actionHtml = `<div class="banner-btns">
+            ${pi.canRestoreListValues ? `<button class="sm" onclick="send({cmd:'resolveReloadMismatch',${args},applyAsNew:true})">Добавить введённые значения</button>` : ''}
+            <button class="sm" onclick="send({cmd:'resolveReloadMismatch',${args},applyAsNew:false})">Отбросить несопоставленные правки</button></div>`;
+        } else if (did.startsWith('reload_mismatch:')) {
+          const lkey = did.slice('reload_mismatch:'.length);
+          actionHtml = `<div class="banner-btns">
+            <button class="sm primary" onclick="send({cmd:'resolveReloadMismatch',fileId:${pi.fileId},logicalKey:${jsAttr(lkey)},reviewToken:${jsAttr(pi.reloadReviewToken)},applyAsNew:true})">Применить правку</button>
+            <button class="sm" onclick="discardExtraDraft(this,${pi.fileId},${jsAttr(lkey)},${jsAttr(pi.reloadReviewToken)})">Отбросить правку</button>
+          </div>`;
+        } else if (pi.revertTarget) {
+          actionHtml = `<div class="banner-btns">
+            <button class="sm" onclick="send({cmd:'revertFieldEdit',fileId:${pi.fileId},target:${jsAttr(pi.revertTarget)}})">Оставить исходное значение</button>
+          </div>`;
+        } else if (pi.excludeExtraId) {
+          actionHtml = `<div class="banner-btns">
+            <button class="sm" onclick="send({cmd:'setExtraIncluded',fileId:${pi.fileId},extraId:${jsAttr(pi.excludeExtraId)},reviewToken:${jsAttr(pi.excludeReviewToken)},included:false})">Исключить кадр</button>
+          </div>`;
+        }
+        const reviewAnchor = did.startsWith('list_rows:')
+          ? `listReview_${pi.fileId}_${esc(did.slice('list_rows:'.length))}` : `issue_${pi.fileId}_${esc(did)}`;
+        html += `<div class="banner warn" id="${reviewAnchor}" tabindex="-1" data-unresolved><div><strong>${esc(pi.fileName)}</strong> · ${esc(pi.decision.label)}: ${esc(pi.decision.reason)}</div>${actionHtml}</div>`;
+      }
+    }
+
+    html += `</div></details>`;
+  }
+
+  // Optional "Разделить по /"
+  if (d.slashItems.length > 0) {
+    html += `<details class="sec" id="splitReview" ${openSummarySections.has('secSlash')?'open':''} ontoggle="toggleSectionState('secSlash', this)">
+      <summary>Возможные списки через «/» (необязательно) <span class="pill">${d.slashItems.length}</span></summary>
+      <div class="sec-body">
+        <div class="field-hint">Выберите «Разделить по /», чтобы сохранить показанные части отдельными строками</div>
+        <table class="sub-table"><thead><tr><th>Файл</th><th>Поле</th><th>Сейчас</th><th>После разделения</th><th></th></tr></thead><tbody>` +
+        d.slashItems.map(sl => `<tr>
+          <td>${esc(sl.fileName)}</td>
+          <td>${esc(sl.fieldLabel)}</td>
+          <td>${esc(sl.currentValue)}</td>
+          <td>${sl.previewParts.map(x => `<span class="pill">${esc(x || '<пусто>')}</span>`).join(' ')}</td>
+          <td><button class="sm" ${sl.hasEmptyPart?'disabled':''} onclick="send({cmd:'applySlashSplit',fileId:${sl.fileId},frameId:${jsAttr(sl.frameId)},reviewToken:${jsAttr(sl.reviewToken)}})">Разделить по /</button></td>
+        </tr>`).join('') + `</tbody></table>
+      </div>
+    </details>`;
+  }
+
+  // Section 2: Per-file Inclusion Checkboxes
+  if (d.forSave) {
+    html += `<details class="sec" ${openSummarySections.has('secFiles')?'open':''} ontoggle="toggleSectionState('secFiles', this)">
+      <summary>Файлы в операции (${d.files.length}) <span class="muted" style="font-weight:400">· можно снять галочку без изменения выделения</span></summary>
+      <div class="sec-body">
+        <table class="sub-table"><thead><tr><th style="width:32px">Зап.</th><th>Файл</th><th>Статус</th></tr></thead><tbody>` +
+        d.files.map(f => `<tr data-file-id="${f.id}">
+          <td><input type="checkbox" ${f.included?'checked':''} onchange="send({cmd:'toggleSummaryInclude',id:${f.id},included:this.checked})"></td>
+          <td>${esc(f.fileName)}${f.isFullClear ? ' <span class="pill warn">Полная очистка</span>' : ''}</td>
+          <td><span class="badge ${esc(f.badge.level)}" title="${esc(f.badge.detail)}">${esc(f.badge.text)}</span> <span class="muted">${esc(f.badge.detail)}</span></td>
+        </tr>`).join('') + `</tbody></table>
+      </div>
+    </details>`;
+  }
+
+  // Section 3: Basic Changes
+  if (d.basicChanges.length > 0) {
+    html += `<details class="sec" ${openSummarySections.has('secBasic')?'open':''} ontoggle="toggleSectionState('secBasic', this)">
+      <summary>Основные изменения <span class="pill">${d.basicChanges.length}</span></summary>
+      <div class="sec-body">
+        <table class="sub-table"><thead><tr><th>Файл</th><th>Изменения</th></tr></thead><tbody>` +
+        d.basicChanges.map(b => `<tr><td>${esc(b.fileName)}</td><td>${esc(b.summary)}</td></tr>`).join('') +
+        `</tbody></table>
+      </div>
+    </details>`;
+  }
+
+  // Show the same categories first in the editor and after the review in the save summary.
+  const reviewSections = html;
+  html = `<details class="sec" id="extrasSection" data-section="secExtras" ${openSummarySections.has('secExtras')?'open':''} ontoggle="toggleSectionState('secExtras', this)">
+    <summary>Дополнительные метаданные по категориям <span class="pill">${d.extraCategories.length} кат.</span></summary>
+    <div class="sec-body">`;
+  if (d.extraCategories.length === 0 && localNewExtras.size === 0) {
+    html += `<div class="muted">Дополнительные метаданные отсутствуют</div>`;
+  }
+  const existingKeys = new Set();
+  for (const cat of d.extraCategories) {
+    const cid = 'cat_' + cat.category;
+    const transferTargets = cat.items.filter(row => row.item.transferable)
+      .map(row => [row.fileId, row.item.id, row.reviewToken]);
+    html += `<details class="sec" ${openSummarySections.has(cid)?'open':''} ontoggle="toggleSectionState('${cid}', this)">
+      <summary>
+        ${cat.anyTransferable ? `<input type="checkbox" ${cat.allIncluded?'checked':''} onclick="event.stopPropagation(); send({cmd:'setCategoryTransfer',targets:${jsAttr(transferTargets)},included:this.checked})">` : ''}
+        <span>${esc(cat.label)}</span>
+        <span class="pill">${cat.fileCount} ${declFiles(cat.fileCount)} · ${cat.itemCount} зап.</span>
+      </summary>
+      <div class="sec-body">`;
+    for (const row of cat.items) {
+      const it = row.item;
+      const hasActionRow = actionRows.has(JSON.stringify([row.fileId, it.id]));
+      existingKeys.add(`${row.fileId}:${it.logicalKey}`);
+      // Once persisted in server extras, drop any local draft for the same key
+      localNewExtras.delete(`${row.fileId}:${it.logicalKey}`);
+      html += `<div class="extra-row-card">
+        <div class="row-flex">
+          ${it.transferable && !hasActionRow
+            ? `<label class="chk"><input type="checkbox" ${it.included?'checked':''} onchange="send({cmd:'setExtraIncluded',fileId:${row.fileId},extraId:${jsAttr(it.id)},reviewToken:${jsAttr(row.reviewToken)},included:this.checked})"><strong>${esc(it.displayName)}</strong></label>`
+            : `<strong>${esc(it.displayName)}</strong>`}
+          <span class="pill">${esc(row.fileName)}</span>
+          <span class="muted">${esc(it.sourceLabel)} · <code>${esc(it.technicalId)}</code></span>
+          <span class="grow"></span>
+          <span class="pill ${it.accounting==='requiresDecision'?'warn':''}">${esc(it.resultValue)}</span>
+        </div>`;
+
+      if (it.unknownGenreCodes && it.unknownGenreCodes.length) {
+        html += `<div class="field-hint">Неизвестный код жанра ID3v1: ${esc(it.unknownGenreCodes.join(', '))} (записывается в TCON только как число, без подписи)</div>`;
+      }
+      if (it.language) {
+        html += `<div class="field-hint">Язык: <strong>${esc(it.language)}</strong>${it.description ? ' · Описание: «' + esc(it.description) + '»' : ' · Обычная запись (пустое описание)'}</div>`;
+      }
+      if (row.imgUrl) {
+        html += `<div><img class="insp-pic-thumb" src="${esc(row.imgUrl)}" alt="${esc(it.displayName)}"></div>`;
+      }
+      if (it.issueReason && !hasActionRow) {
+        html += `<div class="field-hint" style="color:var(--warn)">${esc(it.issueReason)}</div>`;
+      }
+
+      if (it.editableKind && !it.readOnly) {
+        html += renderExtraInlineEditor(row.fileId, it, textEditors, row.listRowIds, row.unmatchedListRowIds, row.listSourceLineBreakIds);
+      } else {
+        html += `<div class="field-hint">Исходное: ${esc(it.originalValue)}</div>`;
+      }
+      html += `</div>`;
+    }
+    html += `</div></details>`;
+  }
+
+  // Render local empty new-extra editors opened via "+" (NO placeholder writes until user types!)
+  if (localNewExtras.size > 0) {
+    for (const [k, ne] of localNewExtras.entries()) {
+      const safeId = `newex_${ne.fileId}_${ne.logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
+      const titles = { genres: 'Новый жанр (TCON)', composers: 'Новый композитор (TCOM)', comment: 'Новый комментарий (COMM, und)', lyrics: 'Новый текст песни (USLT, und)' };
+      html += `<div class="extra-row-card" id="card_${safeId}">
+        <div class="row-flex">
+          <strong>${esc(titles[ne.kind] || ne.logicalKey)}</strong>
+          <span class="pill">Черновик – не записано до ввода</span>
+          <span class="grow"></span>
+          <button class="sm" onclick="cancelNewExtra(${jsAttr(k)})">Отмена</button>
+        </div>`;
+      if (ne.kind === 'genres' || ne.kind === 'composers') {
+        html += `<div class="mv-row">
+          <input type="text" id="${safeId}" value="${esc(ne.text || '')}" placeholder="Введите значение"
+            oninput="updateNewExtraDraft(${jsAttr(k)}, this.value)">
+          <button class="sm primary" onclick="commitNewExtra(${jsAttr(k)})">Добавить</button>
+        </div>`;
+      } else {
+        textEditors.set(safeId, { source: '', value: ne.text });
+        html += `<textarea id="${safeId}" placeholder="Введите текст" oninput="updateNewExtraDraft(${jsAttr(k)}, this.value)"></textarea>
+          <div class="row-flex"><button class="sm primary" onclick="commitNewExtra(${jsAttr(k)})">Добавить</button></div>`;
+      }
+      html += `</div>`;
+    }
+  }
+
+  // Allow adding Genre / Composer / Ordinary Comment / Ordinary Lyrics on single selected file in Extras
+  if (d.files.length === 1) {
+    const fid = d.files[0].id;
+    html += `<div class="row-flex" style="padding-top:6px;border-top:1px solid var(--line)">
+      <span class="muted" style="font-size:12px">Добавить для этого файла:</span>
+      <button class="sm" onclick="openNewExtraEditor(${fid}, 'TCON', 'genres')">+ Жанр</button>
+      <button class="sm" onclick="openNewExtraEditor(${fid}, 'TCOM', 'composers')">+ Композитор</button>
+      <button class="sm" onclick="openNewExtraEditor(${fid}, 'COMM:und:', 'comment')">+ Комментарий (und)</button>
+      <button class="sm" onclick="openNewExtraEditor(${fid}, 'USLT:und:', 'lyrics')">+ Текст песни (und)</button>
+    </div>`;
+  }
+  html += `</div></details>`;
+  html = d.forSave ? reviewSections + html : html + reviewSections;
+
+  if (!d.forSave && d.files.length > 1) {
+    html += `<details class="sec" ${openSummarySections.has('secSelected')?'open':''} ontoggle="toggleSectionState('secSelected', this)">
+      <summary>Выбранные файлы</summary>
+      <div class="sec-body">${d.files.map(f => `<div>${esc(f.fileName)}</div>`).join('')}</div>
+    </details>`;
+  }
+
+  // Section 5: Auto-selected & Non-blocking ID3v1 variants
+  if (d.autoNotes.length > 0 || d.nonBlockingConflicts.length > 0) {
+    html += `<details class="sec" ${openSummarySections.has('secAuto')?'open':''} ontoggle="toggleSectionState('secAuto', this)">
+      <summary>Автоматически выбранные и объединённые варианты <span class="pill">${d.autoNotes.length + d.nonBlockingConflicts.length}</span></summary>
+      <div class="sec-body">`;
+    for (const row of d.nonBlockingConflicts) {
+      const c = row.conflict;
+      html += `<div class="conf-card">
+        <div class="row-flex"><strong>${esc(row.fileName)}</strong> · ${esc(c.fieldLabel)} <span class="muted">(не блокирует)</span></div>
+        <div class="radio-opts">
+          ${c.candidates.map(cand => {
+            const isSel = (c.chosenIndex ?? c.proposedIndex) === cand.index;
+            return `<label class="radio-opt ${isSel?'selected':''}">
+              <input type="radio" name="nb_${row.fileId}_${esc(c.id)}" ${isSel?'checked':''}
+                onchange="send({cmd:'resolveConflict',fileId:${row.fileId},conflictId:${jsAttr(c.id)},chosenIndex:${cand.index},reviewToken:${jsAttr(row.reviewToken)}})">
+              <span><strong>${esc(cand.sourceLabel)}</strong>: ${esc(cand.valuePreview)}</span>
+            </label>`;
+          }).join('')}
+        </div>
+      </div>`;
+    }
+    if (d.autoNotes.length > 0) {
+      html += `<ul style="margin:0;padding-left:18px;font-size:12.5px;color:var(--muted)">` +
+        d.autoNotes.map(([fn, txt]) => `<li><strong>${esc(fn)}</strong>: ${esc(txt)}</li>`).join('') + `</ul>`;
+    }
+    html += `</div></details>`;
+  }
+
+  $('sumBody').innerHTML = html;
+  for (const [id, {source, value}] of textEditors) {
+    const el = $(id);
+    el.defaultValue = source;
+    el.value = value;
+  }
+  sumBodyEl.scrollTop = scrollTop;
+
+  // Restore focus & cursor inside Summary editors across background updates!
+  const focused = savedFocus && restoreListFocus(sumBodyEl,savedFocus.id,savedFocus.listRow);
+  if (focused && !focused.disabled) {
+    const el = focused;
+    el.focus();
+    if (typeof savedFocus.selStart === 'number' && typeof savedFocus.selEnd === 'number') {
+      try { el.setSelectionRange(savedFocus.selStart, savedFocus.selEnd); } catch (_) {}
+    }
+  }
+
+  // Footer buttons
+  const foot = $('sumFoot');
+  if (!d.forSave) {
+    foot.innerHTML = `<button class="primary" onclick="closeSummaryModal()">Готово</button>`;
+  } else if (M === 0 && K === 0) {
+    foot.innerHTML = `<button onclick="closeSummaryModal()">Отмена</button><button class="primary" onclick="confirmSaveFromSummary()">Готово</button>`;
+  } else if (K === 0 && M > 0) {
+    foot.innerHTML = `
+      <span class="muted" style="margin-right:auto;font-size:12px">Без изменений: ${U}${E ? ' · Исключены: ' + E : ''}</span>
+      <button onclick="closeSummaryModal()">Отмена</button>
+      <button class="primary" onclick="confirmSaveFromSummary()">Сохранить ${M} ${declFiles(M)}</button>`;
+  } else {
+    foot.innerHTML = `
+      <span class="muted" style="margin-right:auto;font-size:12px">Без изменений: ${U}${E ? ' · Исключены: ' + E : ''}</span>
+      <button onclick="closeSummaryModal()">Отмена</button>
+      <button class="primary" ${M===0?'disabled':''} onclick="confirmSaveFromSummary()">Сохранить готовые – ${M} ${declFiles(M)}, пропустить ${K}</button>`;
+  }
+}
+
+function renderExtraInlineEditor(fileId, it, textEditors, rowIds, unmatchedIds, sourceLineBreakIds) {
+  const safeId = `ex_${fileId}_${it.logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const draft = inlineExtraDrafts.get(safeId);
+  if (it.editableKind === 'genres' || it.editableKind === 'composers') {
+    const kind = it.editableKind === 'genres' ? 'genres' : 'composers';
+    const rows = listRows(fileId,it.logicalKey,rowIds,it.editableValues || [],unmatchedIds);
+    return `<div class="mv-list" id="${safeId}">
+      ${listRowHtml(fileId,it.logicalKey,rows,safeId+'_i_',false,sourceLineBreakIds)}
+      <div class="row-flex">
+        <button class="sm" onclick="addListControl(${fileId}, ${jsAttr(it.logicalKey)}, '${safeId}')">+ Значение</button>
+        <button class="sm danger" ${unmatchedIds.length?'disabled':''} onclick="flushListInputs(); listControls.delete('${fileId}:${it.logicalKey}'); send({cmd:'editExtra',fileId:${fileId},logicalKey:${jsAttr(it.logicalKey)},kind:'${kind}',action:'clear'})">Очистить</button>
+      </div>
+    </div>`;
+  }
+  const kind = it.editableKind === 'ordinaryComment' ? 'comment' : 'lyrics';
+  const source = it.editableValues?.[0] ?? '';
+  const value = draft?.value ?? source;
+  const mode = [it.originalValue,source,value].some(text => text.includes('\r')) ? 'textarea' : '';
+  textEditors.set(safeId, { source: displayEditorText(source,mode), value: displayEditorText(value,mode) });
+  return `<div class="field">
+    <textarea id="${safeId}" data-extra-commit="1" data-line-breaks="${mode}"
+      oninput="onExtraTextInput(${fileId}, ${jsAttr(it.logicalKey)}, '${kind}', this)"
+      onchange="commitExtraText(${fileId}, ${jsAttr(it.logicalKey)}, '${kind}', '${safeId}')"></textarea>
+    ${mode ? `<div class="field-hint">${textareaLineBreakHint}</div>` : ''}
+    <div class="row-flex">
+      <button class="sm" onclick="commitExtraText(${fileId}, ${jsAttr(it.logicalKey)}, '${kind}', '${safeId}')">Применить</button>
+      <button class="sm danger" onclick="inlineExtraDrafts.delete('${safeId}'); send({cmd:'editExtra',fileId:${fileId},logicalKey:${jsAttr(it.logicalKey)},kind:'${kind}',action:'clear'})">Очистить</button>
+    </div>
+  </div>`;
+}
+
+function onExtraTextInput(fileId, logicalKey, kind, el) {
+  if (el.value === el.defaultValue) inlineExtraDrafts.delete(el.id);
+  else inlineExtraDrafts.set(el.id, { fileId, logicalKey, kind, value: readEditorText(el), dirty: true });
+}
+function commitExtraText(fileId, logicalKey, kind, safeId) {
+  if (pendingExtraDiscards.has(fileId + ':' + logicalKey)) return;
+  const draft = inlineExtraDrafts.get(safeId);
+  if (!draft) return;
+  inlineExtraDrafts.delete(safeId);
+  const el = $(safeId);
+  if (el) el.defaultValue = displayEditorText(draft.value,el.dataset.lineBreaks);
+  send({ cmd: 'editExtra', fileId, logicalKey, kind, action: draft.value.length ? 'set' : 'clear', value: draft.value });
+}
+
+// "+" in Additional Metadata: opens an EMPTY local editor without writing placeholders or overwriting existing data!
+function openNewExtraEditor(fileId, logicalKey, kind) {
+  openSummarySections.add('secExtras');
+  // If item already exists in summaryData, focus its existing editor without overwriting!
+  const safeExisting = `ex_${fileId}_${logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  if (summaryData) {
+    for (const cat of summaryData.extraCategories) {
+      if (cat.items.some(r => r.fileId === fileId && r.item.logicalKey === logicalKey)) {
+        openSummarySections.add('cat_' + cat.category);
+        renderSummaryModal();
+        const existingEl = $(safeExisting);
+        if (existingEl) {
+          const inp = existingEl.tagName === 'TEXTAREA' ? existingEl : existingEl.querySelector('input');
+          if (inp) inp.focus();
+        }
+        return;
+      }
+    }
+  }
+  const key = `${fileId}:${logicalKey}`;
+  if (!localNewExtras.has(key)) {
+    localNewExtras.set(key, { fileId, logicalKey, kind, text: '' });
+  }
+  renderSummaryModal();
+  const safeNew = `newex_${fileId}_${logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
+  const el = $(safeNew);
+  if (el) el.focus();
+}
+function updateNewExtraDraft(key, val) {
+  const item = localNewExtras.get(key);
+  if (item) item.text = val;
+}
+function cancelNewExtra(key) {
+  localNewExtras.delete(key);
+  renderSummaryModal();
+}
+function newExtraValue(item) {
+  return item.text;
+}
+function commitNewExtra(key) {
+  if (pendingExtraDiscards.has(key)) return;
+  const item = localNewExtras.get(key);
+  if (!item) return;
+  const value = newExtraValue(item);
+  if (!value) {
+    app.toast('Введите значение перед добавлением', 'warn');
+    return;
+  }
+  localNewExtras.delete(key);
+  if (item.kind === 'genres' || item.kind === 'composers') {
+    send({cmd:'editExtra',fileId:item.fileId,logicalKey:item.logicalKey,kind:item.kind,action:'set',values:[value]});
+  } else {
+    send({ cmd: 'editExtra', fileId: item.fileId, logicalKey: item.logicalKey, kind: item.kind, action: 'set', value: item.text });
+  }
+}
+
+function toggleEncSubgroup(key, checked) {
+  if (checked) selectedEncodingSubgroup.add(key);
+  else selectedEncodingSubgroup.delete(key);
+}
+function applyBulkEncoding(enc) {
+  const targets = Array.from(selectedEncodingSubgroup).map(k => {
+    const i = k.indexOf('|');
+    return [Number(k.slice(0, i)), k.slice(i + 1)];
+  });
+  if (!targets.length) {
+    app.toast('Отметьте галочками нужные записи кодировки', 'warn');
+    return;
+  }
+  send({ cmd: 'setEncodingBulk', targets, encoding: enc });
+}
+
+function excludeShownBlocks(kind) {
+  const targets = summaryData.unsupportedItems
+    .filter(item => item[kind] && !item.explicitlyExcluded)
+    .map(item => [item.fileId, item.extraId, item.reviewToken]);
+  if (targets.length) send({cmd:'setAltExclusionBulk',targets,included:false});
+}
+
+function confirmSaveFromSummary() {
+  if (!summaryData) return;
+  flushSummaryInlineEditors();
+  const ids = summaryData.files.map(f => f.id);
+  const after = summaryPendingAfter || {};
+  send({
+    cmd: 'startSave',
+    ids,
+    fromSummary: true,
+    confirmedFullClear: false,
+    afterAction: after.afterAction || null,
+    afterRemoveIds: after.afterRemoveIds || null,
+  });
+}
+
+// Full Clear Confirmation (bound to server one-time token)
+function cancelFullClear() {
+  pendingFullClear = null;
+  closeModal('fullClearModal');
+  send({ cmd: 'cancelFullClearPrompt' });
+}
+function proceedFullClear() {
+  const p = pendingFullClear;
+  pendingFullClear = null;
+  closeModal('fullClearModal');
+  if (!p || !p.token) return;
+  send({ cmd: 'confirmFullClearSave', token: p.token });
+}
+
+// Unsaved Changes Prompt
+function unsavedDiscard() {
+  const p = pendingUnsaved;
+  pendingUnsaved = null;
+  closeModal('unsavedModal');
+  if (!p) return;
+  if (p.kind === 'closeApp') send({ cmd: 'confirmCloseDiscard' });
+  else if (p.kind === 'removeFiles') send({ cmd: 'confirmRemoveDiscard', ids: p.removeIds });
+}
+function unsavedSave() {
+  const p = pendingUnsaved;
+  pendingUnsaved = null;
+  closeModal('unsavedModal');
+  if (!p) return;
+  send({
+    cmd: 'startSave',
+    ids: p.ids,
+    fromSummary: false,
+    confirmedFullClear: false,
+    afterAction: p.kind,
+    afterRemoveIds: p.removeIds || null,
+  });
+}
+
+// Disk Inspector ("Все данные файла" – ONLY for 1 selected MP3!)
+function openSelectedDiskInspector() {
+  const ids = selectionIds();
+  if (ids.length !== 1 || $('summaryModal').classList.contains('on')) return;
+  flushAllPendingEdits();
+  openDiskInspector(ids[0]);
+}
+function openDiskInspector(id) {
+  closeModal('inspectModal');
+  currentInspectionId = null;
+  closeModal('rawSliceModal');
+  closeSyltPager();
+  currentInspectFileId = id;
+  send({ cmd: 'inspectDisk', id });
+}
+function dismissDiskInspector() {
+  currentInspectFileId = null;
+  currentInspectionId = null;
+  closeSyltPager();
+  rawPager.reqSeq += 1;
+  closeModal('rawSliceModal');
+  closeModal('inspectModal');
+}
+function closeDiskInspector() {
+  dismissDiskInspector();
+  send({ cmd: 'closeDiskInspector' });
+}
+
+function openSyltPager(frameOffset) {
+  syltPager.frameOffset = frameOffset;
+  syltPager.history = [{ row: 0, offset: 0 }];
+  openModal('syltModal');
+  requestSyltPage();
+}
+
+function closeSyltPager() {
+  syltPager.request += 1;
+  if ($('syltModal').classList.contains('on')) closeModal('syltModal');
+}
+
+function requestSyltPage() {
+  syltPager.next = null;
+  $('syltPageText').textContent = 'Загрузка…';
+  $('syltPagePrev').disabled = true;
+  $('syltPageNext').disabled = true;
+  send({
+    cmd: 'inspectSyltPage',
+    id: currentInspectFileId,
+    inspectionId: currentInspectionId,
+    frameOffset: syltPager.frameOffset,
+    cursor: syltPager.history[syltPager.history.length - 1],
+    request: ++syltPager.request,
+  });
+}
+
+function turnSyltPage(direction) {
+  if (direction < 0 && syltPager.history.length > 1) syltPager.history.pop();
+  else if (direction > 0 && syltPager.next) syltPager.history.push(syltPager.next);
+  else return;
+  requestSyltPage();
+}
+
+// Paginated Raw Byte / Logical Payload Viewer
+function openRawPager(fileId, diskOffset, diskLen, payloadOffset, payloadRawLen, logicalLen, stripUnsync) {
+  rawPager.fileId = fileId;
+  rawPager.diskOffset = diskOffset;
+  rawPager.diskLen = diskLen;
+  rawPager.payloadOffset = payloadOffset != null ? payloadOffset : diskOffset;
+  rawPager.payloadRawLen = payloadRawLen != null ? payloadRawLen : diskLen;
+  rawPager.logicalLen = logicalLen != null ? logicalLen : rawPager.payloadRawLen;
+  rawPager.stripUnsync = !!stripUnsync;
+  rawPager.hasLogical = payloadOffset != null && payloadRawLen != null;
+  rawPager.mode = 'rawDiskBytes';
+  rawPager.view = 'hex';
+  rawPager.pageOffset = 0;
+  rawPager.lastResult = null;
+  requestRawPage(0);
+}
+
+function requestRawPage(pageOffset) {
+  rawPager.lastResult = null;
+  $('rawSliceHex').textContent = 'Загрузка…';
+  $('rawRangePill').textContent = '';
+  $('rawModeHint').textContent = '';
+  for (const id of ['btnRawFirst','btnRawPrev','btnRawNext','btnRawLast']) $(id).disabled = true;
+  $('btnReopenRaw').hidden = true;
+  rawPager.reqSeq += 1;
+  const isLogical = rawPager.mode === 'logicalPayload';
+  const baseOffset = isLogical ? rawPager.payloadOffset : rawPager.diskOffset;
+  const rawTotalLen = isLogical ? rawPager.payloadRawLen : rawPager.diskLen;
+  send({
+    cmd: 'inspectRawPage',
+    id: rawPager.fileId,
+    inspectionId: currentInspectionId,
+    requestId: rawPager.reqSeq,
+    mode: rawPager.mode,
+    baseOffset,
+    rawTotalLen,
+    pageOffset: Math.max(0, pageOffset),
+    pageSize: RAW_PAGE_SIZE,
+    stripUnsync: isLogical && rawPager.stripUnsync,
+  });
+}
+
+function switchRawMode(mode) {
+  if (mode === 'logicalPayload' && !rawPager.hasLogical) return;
+  rawPager.mode = mode;
+  rawPager.pageOffset = 0;
+  requestRawPage(0);
+}
+
+function switchRawView(view) {
+  rawPager.view = view;
+  renderCurrentRawPage();
+}
+
+function rawPageGo(dir) {
+  const res = rawPager.lastResult;
+  if (!res) return;
+  if (dir === 'first') requestRawPage(0);
+  else if (dir === 'prev') requestRawPage(Math.max(0, res.pageOffset - RAW_PAGE_SIZE));
+  else if (dir === 'next') requestRawPage(res.pageOffset + res.pageLen);
+  else if (dir === 'last') {
+    const lastOff = res.totalLen > RAW_PAGE_SIZE
+      ? Math.floor((res.totalLen - 1) / RAW_PAGE_SIZE) * RAW_PAGE_SIZE
+      : 0;
+    requestRawPage(lastOff);
+  }
+}
+
+function renderCurrentRawPage() {
+  const res = rawPager.lastResult;
+  if (!res) return;
+  const isLogical = res.mode === 'logicalPayload';
+  $('btnRawModeDisk').classList.toggle('active', !isLogical);
+  $('btnRawModeLogical').classList.toggle('active', isLogical);
+  $('btnRawModeLogical').disabled = !rawPager.hasLogical;
+  $('btnRawViewHex').classList.toggle('active', rawPager.view === 'hex');
+  $('btnRawViewText').classList.toggle('active', rawPager.view === 'text');
+
+  $('rawSliceTitle').textContent = isLogical
+    ? `Логическое содержимое (${res.totalLen} Б)`
+    : `Исходные байты на диске (смещение ${res.baseOffset}, ${res.totalLen} Б)`;
+  const endIdx = res.pageOffset + res.pageLen;
+  $('rawRangePill').textContent = `Байты ${res.pageOffset}–${endIdx} из ${res.totalLen} Б`;
+  $('rawModeHint').textContent = isLogical
+    ? (rawPager.stripUnsync ? 'После снятия unsynchronisation (логические смещения от начала payload)' : 'Логическое содержимое записи')
+    : `Фактические байты на диске (смещения файла ${res.absoluteStart}–${res.absoluteEnd})`;
+
+  $('btnRawFirst').disabled = !res.hasPrev;
+  $('btnRawPrev').disabled = !res.hasPrev;
+  $('btnRawNext').disabled = !res.hasNext;
+  $('btnRawLast').disabled = !res.hasNext;
+
+  $('rawSliceHex').textContent = rawPager.view === 'hex' ? res.hex : res.text;
+}
+
+// ============================================================================
+// Bridge called from Rust
+// ============================================================================
+
+const app = {
+  receiveAutonumberPreview(request, reply) {
+    if (request !== autonumberRequest || !autonumberPreview || !$('autonumModal').classList.contains('on')) return;
+    if (reply.Err) {
+      $('anError').textContent = reply.Err;
+      return;
+    }
+    const result = reply.Ok;
+    autonumberPreview.result = result;
+    const rows = result.rows.map(row =>
+      `<tr><td>${esc(row.fileName)}</td><td>${row.disc ?? '–'}</td><td>${esc(row.number || '–')}</td><td>${esc(row.problem || '')}</td></tr>`
+    ).join('');
+    $('anPreview').innerHTML = `<div style="max-height:220px;overflow:auto">
+      <table class="sub-table"><thead><tr><th>Файл</th><th>Диск</th><th>Номер</th><th>Причина</th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
+    $('anApply').disabled = !result.canApply;
+    if (applyAfterPreview === request && result.canApply) {
+      applyAfterPreview = null;
+      applyAutonumber();
+    }
+  },
+
+  finishAutonumber(request, error) {
+    if (request !== autonumberRequest || !$('autonumModal').classList.contains('on')) return;
+    if (error) {
+      updateAutonumPreview();
+      $('anError').textContent = error;
+      return;
+    }
+    closeModal('autonumModal');
+  },
+
+  sync(dto, selectionRequest, revision) {
+    if (!acceptWorkspaceRevision(revision)) return;
+    state = {...dto, selectedIds: state.selectedIds, inspector: state.inspector};
+    acceptSelection(dto.selectedIds,dto.inspector,selectionRequest);
+    const hasFiles = dto.totalFiles > 0;
+    $('homeWrap').style.display = hasFiles ? 'none' : 'flex';
+    $('wsWrap').style.display = hasFiles ? 'grid' : 'none';
+
+    $('countPill').textContent = `${dto.totalFiles} / 1 000`;
+    if (dto.unsavedCount > 0) {
+      $('unsavedPill').style.display = 'inline-flex';
+      $('unsavedPill').textContent = `Изменено: ${dto.unsavedCount}`;
+    } else {
+      $('unsavedPill').style.display = 'none';
+    }
+
+    if (dto.snapshotPending > 0) {
+      $('snapPill').style.display = 'inline-flex';
+      $('snapPill').textContent = `Снимки: ${dto.snapshotTotal - dto.snapshotPending} / ${dto.snapshotTotal}`;
+    } else {
+      $('snapPill').style.display = 'none';
+    }
+
+    syncSelectionControls();
+
+    updateSortIndicators();
+    renderVisibleRows();
+    renderInspector();
+  },
+
+  syncSelection(dto) {
+    if (!acceptWorkspaceRevision(dto.revision)) return;
+    acceptSelection(dto.selectedIds,dto.inspector,dto.selectionRequest);
+    syncSelectionControls();
+    renderVisibleRows();
+    renderInspector();
+  },
+
+  appendRows(dto) {
+    if (!dto || !Array.isArray(dto.rows) || !dto.rows.length) return;
+    if (!Array.isArray(state.rows)) state.rows = [];
+    state.rows.push(...dto.rows);
+    state.totalFiles = dto.totalFiles;
+    state.snapshotPending = dto.snapshotPending;
+    state.snapshotTotal = dto.snapshotTotal;
+    $('countPill').textContent = `${dto.totalFiles} / 1 000`;
+    this.setSnapshotPending({ pending: dto.snapshotPending, total: dto.snapshotTotal });
+    renderVisibleRows();
+  },
+
+  updateRow(dto) {
+    if (!acceptWorkspaceRevision(dto.revision)) return;
+    if (dto.row && Array.isArray(state.rows)) {
+      const idx = state.rows.findIndex(r => r.id === dto.row.id);
+      if (idx >= 0) state.rows[idx] = dto.row;
+    }
+    state.unsavedCount = dto.unsavedCount ?? state.unsavedCount;
+    if (state.unsavedCount > 0) {
+      $('unsavedPill').style.display = 'inline-flex';
+      $('unsavedPill').textContent = `Изменено: ${state.unsavedCount}`;
+    } else {
+      $('unsavedPill').style.display = 'none';
+    }
+    acceptSelection(dto.selectedIds ?? state.selectedIds,dto.inspector,dto.selectionRequest);
+    syncSelectionControls();
+    renderVisibleRows();
+    renderInspector();
+  },
+
+  setSnapshotPending(info) {
+    state.snapshotPending = info.pending;
+    state.snapshotTotal = info.total;
+    if (info.pending > 0) {
+      $('snapPill').style.display = 'inline-flex';
+      $('snapPill').textContent = `Снимки: ${info.total - info.pending} / ${info.total}`;
+    } else {
+      $('snapPill').style.display = 'none';
+    }
+  },
+
+  setDropActive(active, overList) {
+    const home = $('homeDropZone');
+    const tbl = $('tableCard');
+    if (home) home.classList.toggle('drop-active', !!active && state.totalFiles === 0);
+    if (tbl) tbl.classList.toggle('drop-active', !!active && !!overList && state.totalFiles > 0);
+  },
+
+  promptDropSubfolders(info) {
+    if (dropSubfolderRequestId !== null) return;
+    dropSubfolderRequestId = info.requestId;
+    $('chkDropSubfolders').checked = false;
+    $('dropFolderHint').textContent = `Перетащено объектов: ${info.totalCount} (из них папок: ${info.folderCount})`;
+    openModal('dropFolderModal');
+  },
+
+  flushBeforeClose() {
+    flushAllPendingEdits();
+    send({ cmd: 'closeCheckReady' });
+  },
+
+  setBusy(info) {
+    const bar = $('busyBar');
+    if (!info) {
+      currentBusyKind = null;
+      bar.classList.remove('on');
+      return;
+    }
+    currentBusyKind = info.kind || null;
+    bar.classList.add('on');
+    $('busyLabel').textContent = info.label || 'Выполняется…';
+    $('busyDetail').textContent = '';
+    $('busyFill').style.width = '15%';
+    $('busyCancelBtn').style.display = info.cancellable ? 'inline-flex' : 'none';
+  },
+
+  saveProgress(p) {
+    const pct = p.total ? Math.round(100 * p.done / p.total) : 100;
+    $('busyFill').style.width = pct + '%';
+    $('busyDetail').textContent = `${p.done} из ${p.total}` + (p.current ? ` · ${p.current}` : '');
+  },
+
+  openSummary(dto, after) {
+    const request = pendingMetadataOpen;
+    pendingMetadataOpen = null;
+    summaryData = dto;
+    summaryPendingAfter = after || null;
+    selectedEncodingSubgroup.clear();
+    openCoverComparisons.clear();
+    openSummarySections.clear();
+    if (!dto.forSave) {
+      openSummarySections.add('secExtras');
+    } else if (dto.files.some(file => file.decisionCount) || dto.pictureIssues.length
+        || dto.unsupportedItems.some(item => !item.explicitlyExcluded)) {
+      openSummarySections.add('secDecisions');
+    }
+    renderSummaryModal();
+    openModal('summaryModal');
+    $('sumBody').scrollTop = 0;
+    if (!dto.forSave && request?.target && request.ids.length === dto.files.length
+        && request.ids.every((id,i) => id === dto.files[i].id)) {
+      focusMetadataReview(request.target);
+    }
+  },
+
+  updateSummary(dto) {
+    if (!$('summaryModal').classList.contains('on')) return;
+    summaryData = dto;
+    renderSummaryModal();
+  },
+
+  closeSummary() {
+    summaryData = null;
+    pendingMetadataOpen = null;
+    summaryPendingAfter = null;
+    localNewExtras.clear();
+    inlineExtraDrafts.clear();
+    openCoverComparisons.clear();
+    closeModal('summaryModal');
+    if (!hasAnyModalOpen()) focusMainListIfAvailable();
+  },
+
+  confirmFullClear(payload) {
+    pendingFullClear = payload;
+    $('fcTitle').textContent = `Удалить все теги у ${payload.count} ${declFiles(payload.count, 'genitive')}?`;
+    $('fcText').textContent = 'Все существующие значимые метаданные будут удалены целиком. Аудиодорожка останется прежней. Отмена отменит всю операцию и сохранит черновики.';
+    openModal('fullClearModal');
+  },
+
+  promptUnsaved(payload) {
+    pendingUnsaved = payload;
+    const n = payload.ids.length;
+    $('unsavedText').textContent = payload.kind === 'closeApp'
+      ? `Перед закрытием приложения найдено файлов с несохранёнными изменениями: ${n}. Сохранить их?`
+      : `Среди убираемых из списка файлов есть несохранённые изменения (${n} ${declFiles(n)}). Файлы с диска не удаляются.`;
+    openModal('unsavedModal');
+  },
+
+  onAddReport(rep) {
+    if (rep.limitExceeded) {
+      $('repTitle').textContent = 'Превышен лимит списка (1 000 файлов)';
+      $('repBody').innerHTML = `<div class="banner err">${esc(rep.limitMessage)}</div>`;
+      openModal('reportModal');
+      return;
+    }
+    if (rep.skipped && rep.skipped.length > 0) {
+      $('repTitle').textContent = 'Отчёт добавления файлов';
+      let html = `<div class="row-flex">
+        <span class="pill accent">Добавлено: ${rep.addedIds.length}</span>
+        ${rep.duplicatesSkipped ? `<span class="pill">Повторов пропущено: ${rep.duplicatesSkipped}</span>` : ''}
+        <span class="pill warn">Не добавлено: ${rep.skipped.length}</span>
+      </div>`;
+      html += `<table class="sub-table"><thead><tr><th>Путь</th><th>Причина</th></tr></thead><tbody>` +
+        rep.skipped.map(s => `<tr><td style="word-break:break-all">${esc(s.path)}</td><td>${esc(s.reason)}</td></tr>`).join('') +
+        `</tbody></table>`;
+      $('repBody').innerHTML = html;
+      openModal('reportModal');
+    } else if (rep.addedIds.length > 0) {
+      const dup = rep.duplicatesSkipped ? ` (повторов пропущено: ${rep.duplicatesSkipped})` : '';
+      app.toast(`Добавлено файлов: ${rep.addedIds.length}${dup}`, 'ok');
+    } else if (rep.duplicatesSkipped > 0) {
+      app.toast(`Все выбранные файлы уже есть в списке (${rep.duplicatesSkipped})`, 'info');
+    }
+  },
+
+  onSaveReport(rep) {
+    const hasIssues = rep.skipped.length || rep.unsupported.length || rep.errors.length || rep.cancelled;
+    if (!hasIssues) {
+      const parts = [];
+      if (rep.saved.length) parts.push(`Сохранено: ${rep.saved.length}`);
+      if (rep.unchanged.length) parts.push(`Без изменений: ${rep.unchanged.length}`);
+      app.toast(parts.join(' · ') || 'Готово', 'ok');
+      return;
+    }
+    $('repTitle').textContent = rep.cancelled ? 'Сохранение остановлено' : 'Итог сохранения';
+    let html = `<div class="row-flex">
+      <span class="pill accent">Сохранено: ${rep.saved.length}</span>
+      <span class="pill">Без изменений: ${rep.unchanged.length}</span>
+      <span class="pill warn">Пропущено: ${rep.skipped.length}</span>
+      <span class="pill err">Не поддерживается: ${rep.unsupported.length}</span>
+      <span class="pill err">Ошибки: ${rep.errors.length}</span>
+    </div>`;
+    const rows = [
+      ...rep.errors.map(([, f, r]) => ['Ошибка записи', f, r, 'err']),
+      ...rep.unsupported.map(([, f, r]) => ['Не поддерживается', f, r, 'err']),
+      ...rep.skipped.map(([, f, r]) => ['Пропущен', f, r, 'warn']),
+    ];
+    if (rows.length) {
+      html += `<table class="sub-table"><thead><tr><th>Статус</th><th>Файл</th><th>Причина</th></tr></thead><tbody>` +
+        rows.map(([st, f, r, lvl]) => `<tr><td><span class="badge ${lvl}">${esc(st)}</span></td><td>${esc(f)}</td><td>${esc(r)}</td></tr>`).join('') +
+        `</tbody></table>`;
+    }
+    $('repBody').innerHTML = html;
+    openModal('reportModal');
+  },
+
+  refreshDiskInspectorIfOpen(savedIds) {
+    if (
+      $('inspectModal').classList.contains('on')
+      && currentInspectFileId != null
+      && savedIds.includes(currentInspectFileId)
+      && state.selectedIds.length === 1
+      && state.selectedIds[0] === currentInspectFileId
+    ) {
+      openDiskInspector(currentInspectFileId);
+    }
+  },
+
+  dismissDiskInspector,
+  showDiskInspector(insp, inspectionId) {
+    closeModal('rawSliceModal');
+    closeSyltPager();
+    currentInspectionId = inspectionId;
+    $('inspModalTitle').textContent = `Все данные файла – ${insp.fileName}`;
+    let html = `<div class="field-hint">Фактическое содержимое на диске (несохранённые черновики не подменяют данные). Путь: <code>${esc(insp.path)}</code></div>`;
+    if (insp.fsRestriction) {
+      html += `<div class="banner err">${esc(insp.fsRestriction)}</div>`;
+      $('inspModalBody').innerHTML = html;
+      openModal('inspectModal');
+      return;
+    }
+    const ai = insp.audioInfo;
+    html += `<div class="kpi-grid">
+      <div class="kpi-box"><div class="num">${fmtBytes(insp.fileSize)}</div><div class="lbl">Размер файла</div></div>
+      <div class="kpi-box"><div class="num">${ai ? fmtDuration(ai.durationSecs) : '–'}</div><div class="lbl">Длительность</div></div>
+      <div class="kpi-box"><div class="num">${ai ? ai.bitrateKbps + ' кбит/с' : '–'}</div><div class="lbl">${ai ? (ai.isVbr ? 'VBR' : 'CBR') + ' · ' + esc(ai.mpegVersion) : 'Битрейт'}</div></div>
+      <div class="kpi-box"><div class="num">${ai ? (ai.sampleRateHz/1000).toFixed(1) + ' кГц' : '–'}</div><div class="lbl">${ai ? ai.channels + ' кан. (' + esc(ai.channelMode) + ')' : 'Частота'}</div></div>
+    </div>`;
+    html += `<div class="field-hint">Сохраняемая аудиообласть: смещение <strong>${insp.preservedStart}</strong>, длина <strong>${fmtBytes(insp.preservedLen)}</strong> (${insp.preservedLen} Б)</div>`;
+
+    if (insp.ambiguousBoundaries && insp.ambiguousBoundaries.length) {
+      html += `<div class="banner err"><strong>Повреждённые / неоднозначные границы тегов:</strong><br>${insp.ambiguousBoundaries.map(esc).join('<br>')}</div>`;
+    }
+
+    if (insp.blocks.length === 0 && !insp.ambiguousBoundaries?.length) {
+      html += `<div class="enc-card"><span class="muted">Блоки тегов на диске не обнаружены (чистый MP3 без тегов)</span></div>`;
+    }
+    for (const blk of insp.blocks) {
+      html += `<details class="sec" open>
+        <summary>${esc(blk.kind)} <span class="pill">${esc(blk.location)}</span> <span class="pill">смещ. ${blk.offset} · ${fmtBytes(blk.length)}</span> <span class="muted" style="font-weight:400">${esc(blk.flagsSummary)}</span></summary>
+        <div class="sec-body">`;
+      if (blk.structuralError) {
+        html += `<div class="banner err">Ошибка разбора области: ${esc(blk.structuralError)}</div>`;
+      }
+      if (blk.frames && blk.frames.length) {
+        html += `<table class="sub-table"><thead><tr><th>ID</th><th>Поле</th><th>Кодировка / Флаги</th><th>Содержимое</th></tr></thead><tbody>` +
+          blk.frames.map(fr => `<tr>
+            <td><code>${esc(fr.id)}</code><br><span class="muted">${fr.size} Б</span></td>
+            <td>${esc(fr.friendlyName)}</td>
+            <td>${esc(fr.encoding)}<br><span class="muted">${esc(fr.flags)}</span></td>
+            <td style="word-break:break-word">
+              ${fr.id === 'SYLT' || fr.id === 'SLT'
+                ? `<pre class="hex-pre" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(fr.value)}</pre>`
+                : esc(fr.value)}
+              ${fr.syltPaginated ? `<button class="sm" onclick="openSyltPager(${fr.rawOffset})">Показать весь синхронизированный текст</button>` : ''}
+              ${fr.pictureDataUrl ? `<div><img class="insp-pic-thumb" src="${esc(fr.pictureDataUrl)}" alt="Изображение"></div>` : ''}
+              ${fr.rawHexPreview ? `<pre class="hex-pre">${esc(fr.rawHexPreview)}</pre>` : ''}
+              ${fr.rawOffset != null && fr.rawLen != null && (fr.rawTruncated || fr.isBinary || fr.id === 'SYLT' || fr.id === 'SLT') ? `<button class="sm" style="margin-top:4px" onclick="openRawPager(${currentInspectFileId}, ${fr.rawOffset}, ${fr.rawLen}, ${fr.payloadOffset ?? 'null'}, ${fr.payloadRawLen ?? 'null'}, ${fr.logicalLen ?? 'null'}, ${!!fr.payloadUnsync})">Показать байты постранично (${fr.rawLen} Б)</button>` : ''}
+            </td>
+          </tr>`).join('') + `</tbody></table>`;
+      }
+      if (blk.rawBlockTextPreview) {
+        html += `<div><strong>Исходный текст блока:</strong><pre class="hex-pre">${esc(blk.rawBlockTextPreview)}</pre></div>`;
+      }
+      if (blk.rawBlockHexPreview) {
+        html += `<div><strong>Исходные байты блока:</strong><pre class="hex-pre">${esc(blk.rawBlockHexPreview)}</pre></div>`;
+      }
+      if (blk.rawBlockTruncated) {
+        html += `<div><button class="sm" onclick="openRawPager(${currentInspectFileId}, ${blk.rawBlockOffset}, ${blk.rawBlockLen}, null, null, null, false)">Показать весь блок постранично (${blk.rawBlockLen} Б)</button></div>`;
+      }
+      html += `</div></details>`;
+    }
+
+    if (insp.conflicts && insp.conflicts.length) {
+      html += `<details class="sec"><summary>Обнаруженные расхождения и конфликты (${insp.conflicts.length})</summary><div class="sec-body">` +
+        insp.conflicts.map(c => `<div class="enc-card"><strong>${esc(c.fieldLabel)} (${esc(c.frameId)})</strong>: ${esc(c.reason)}</div>`).join('') +
+        `</div></details>`;
+    }
+
+    $('inspModalBody').innerHTML = html;
+    openModal('inspectModal');
+  },
+
+  showSyltPage(inspectionId, request, result) {
+    if (inspectionId !== currentInspectionId || request !== syltPager.request || !$('syltModal').classList.contains('on')) return;
+    $('syltPageText').textContent = result.Ok?.text ?? result.Err;
+    syltPager.next = result.Ok?.next ?? null;
+    $('syltPagePrev').disabled = syltPager.history.length < 2;
+    $('syltPageNext').disabled = !syltPager.next;
+  },
+
+  showRawPage(fileId, inspectionId, reqId, result) {
+    if (inspectionId !== currentInspectionId || reqId !== rawPager.reqSeq || fileId !== currentInspectFileId
+        || state.selectedIds.length !== 1 || state.selectedIds[0] !== fileId
+        || !$('inspectModal').classList.contains('on')) return;
+    if (result.Err) {
+      rawPager.lastResult = null;
+      $('rawSliceTitle').textContent = 'Страница недоступна';
+      $('rawSliceHex').textContent = result.Err;
+      $('btnReopenRaw').hidden = false;
+      openModal('rawSliceModal');
+      return;
+    }
+    const page = result.Ok;
+    rawPager.fileId = fileId;
+    rawPager.lastResult = page;
+    rawPager.pageOffset = page.pageOffset;
+    renderCurrentRawPage();
+    openModal('rawSliceModal');
+  },
+
+  toast(msg, level) {
+    const box = $('toasts');
+    if (!box) return;
+    // Deduplicate identical active message and cap accumulation at 2 visible toasts!
+    for (const child of Array.from(box.children)) {
+      if (child.textContent === msg) child.remove();
+    }
+    while (box.children.length >= 2) {
+      box.firstElementChild.remove();
+    }
+    const el = document.createElement('div');
+    el.className = 'toast ' + (level || 'info');
+    el.textContent = msg;
+    box.appendChild(el);
+    setTimeout(() => { if (el.parentNode) el.remove(); }, 3200);
+  }
+};
+
+window.app = app;
+window.addEventListener('DOMContentLoaded', () => send({ cmd: 'ready' }));
+</script>
+</body>
+</html>

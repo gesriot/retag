@@ -1,0 +1,40 @@
+[workspace]
+members = [".", "gui"]
+resolver = "2"
+
+[package]
+name = "retag"
+version = "1.0.0"
+edition = "2024"
+description = "MP3 tag editor targeting ID3v2.4 + UTF-8 with safe macOS file replacement"
+
+[lib]
+name = "retag"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = "0.22"
+encoding_rs = "0.8"
+flate2 = "1"
+libc = "0.2"
+mozjpeg = { version = "0.10.13", default-features = false }
+mozjpeg-sys = { version = "2.2.3", default-features = false, features = ["unwinding"] }
+png = "0.18"
+serde = { version = "1", features = ["derive", "rc"] }
+unicode-normalization = "0.1"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+sha2 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSFileCoordinator", "NSFileManager", "NSURL", "NSError", "NSString", "block2"] }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+
+[profile.release.build-override]
+opt-level = 3
