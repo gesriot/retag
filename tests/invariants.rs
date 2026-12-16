@@ -499,6 +499,28 @@ mod driver {
         }
     }
 
+    /// Mode and warning of each batch field, as the form shows them.
+    pub fn batch_fields(ws: &Workspace, ids: &[u64]) -> Vec<(Option<Field>, Mode, Option<String>)> {
+        let view = ws.form_view(ids);
+        [
+            None,
+            Some(Field::Album),
+            Some(Field::Year),
+            Some(Field::Disc),
+        ]
+        .into_iter()
+        .filter_map(|field| {
+            let shown = view.fields.iter().find(|f| f.field == form_field(field))?;
+            let mode = match shown.mode {
+                FieldMode::Keep => Mode::Keep,
+                FieldMode::Replace => Mode::Replace,
+                FieldMode::Clear => Mode::Clear,
+            };
+            Some((field, mode, shown.warning.clone()))
+        })
+        .collect()
+    }
+
     /// Answers every open question the same way in the edited and the control copy.
     pub fn settle(ws: &mut Workspace, ids: &[u64]) {
         ws.confirm_suggested_encodings(ids);
@@ -526,6 +548,8 @@ struct Run {
     files: Vec<FileResult>,
     /// The form of a fresh workspace that reads the saved files.
     reread: Vec<Shown>,
+    /// Mode and warning of each batch field after the edits; empty for one file.
+    batch: Vec<(Option<Field>, Mode, Option<String>)>,
 }
 
 fn shown(entry: &FileEntry) -> Shown {
@@ -617,6 +641,11 @@ fn run(files: &[&Fixture], ops: &[Op], settle: bool) -> Run {
     let entries: Vec<&FileEntry> = ids.iter().map(|&id| ws.entry(id).expect("added")).collect();
     let questions: Vec<_> = entries.iter().map(|e| questions(e)).collect();
     let marked: Vec<_> = entries.iter().map(|e| e.has_unsaved_changes()).collect();
+    let batch = if ids.len() > 1 {
+        driver::batch_fields(&ws, &ids)
+    } else {
+        Vec::new()
+    };
     if settle {
         driver::settle(&mut ws, &ids);
     }
@@ -653,6 +682,7 @@ fn run(files: &[&Fixture], ops: &[Op], settle: bool) -> Run {
         rejected,
         files: results,
         reread,
+        batch,
     }
 }
 
@@ -1499,6 +1529,18 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
                     &ops,
                     &control.files[0],
                     &edited.files[i],
+                );
+            }
+            // Taking the typing back returns the field to «Не менять».
+            if let Some((_, mode, warning)) = edited.batch.iter().find(|(f, ..)| *f == field)
+                && (*mode != Mode::Keep || warning.is_some())
+            {
+                report.fail(
+                    format!(
+                        "{a} + {b} · {} · field still shows an edit",
+                        field_name(field)
+                    ),
+                    || format!("{mode:?}, warning {warning:?} after {ops:?}"),
                 );
             }
         }
