@@ -30,7 +30,7 @@ unsafe impl Sync for BlockDescriptor {}
 unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *mut c_void;
-    pub(super) fn objc_msgSend();
+    fn objc_msgSend();
 }
 
 #[link(name = "AppKit", kind = "framework")]
@@ -44,12 +44,12 @@ static SNAPSHOT_TARGET: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 static SNAPSHOT_ERR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SNAPSHOT_DONE: AtomicBool = AtomicBool::new(false);
 
-pub(super) fn sel(name: &str) -> *mut c_void {
+fn sel(name: &str) -> *mut c_void {
     let c = CString::new(name).unwrap();
     unsafe { sel_registerName(c.as_ptr()) }
 }
 
-pub(super) fn cls(name: &str) -> *mut c_void {
+fn cls(name: &str) -> *mut c_void {
     let c = CString::new(name).unwrap();
     unsafe { objc_getClass(c.as_ptr()) }
 }
@@ -189,4 +189,42 @@ pub(super) fn take_snapshot_finished() -> Result<bool, String> {
         return Err(err);
     }
     Ok(true)
+}
+
+unsafe fn nsstring(s: &str) -> *mut c_void {
+    let c = CString::new(s).unwrap();
+    let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
+        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
+    unsafe { f(cls("NSString"), sel("stringWithUTF8String:"), c.as_ptr()) }
+}
+
+pub(super) fn set_window_dark_mode(webview: &WebView, dark: bool) {
+    unsafe {
+        let name = if dark {
+            "NSAppearanceNameDarkAqua"
+        } else {
+            "NSAppearanceNameAqua"
+        };
+        let ns_name = nsstring(name);
+        let appearance_named: unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
+        let appearance = appearance_named(cls("NSAppearance"), sel("appearanceNamed:"), ns_name);
+        assert!(
+            !appearance.is_null(),
+            "Failed to obtain NSAppearance {name}"
+        );
+
+        let set_app: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let ns_win = webview.ns_window();
+        let ns_win_ptr = (&*ns_win as *const _) as *mut c_void;
+        set_app(ns_win_ptr, sel("setAppearance:"), appearance);
+
+        let wk = webview.webview();
+        let wk_ptr = (&*wk as *const _) as *mut c_void;
+        set_app(wk_ptr, sel("setAppearance:"), appearance);
+    }
 }

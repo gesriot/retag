@@ -10,11 +10,11 @@
 {"cmd":"moveSelected","direction":"up"}
 {"cmd":"requestRemove","ids":[1]}
 {"cmd":"confirmRemoveDiscard","ids":[1]}
-{"cmd":"editSingle","id":1,"field":"album","action":"set","value":"abc"}
+{"cmd":"form","ids":[1],"token":"form-1","command":{"kind":"input","field":"album","slot":"value","text":"abc"}}
 {"cmd":"pickFrontCover","ids":[1]}
 {"cmd":"clearFrontCover","ids":[1]}
-{"cmd":"applyBatch","ids":[1],"field":"album","action":"clear"}
-{"cmd":"applyBatchArtistRows","targets":[{"id":1,"token":"artist-token"}],"changes":[{"index":0,"value":null}],"additions":[{"id":"new-1","value":" AC/DC "}]}
+{"cmd":"formFinish","ids":[1,2],"token":"form-2"}
+{"cmd":"keepYearOnly","id":1}
 {"cmd":"previewAutonumber","ids":[1],"options":{"start":1,"resetPerDisc":false,"setTotal":false,"keepLeadingZeros":true,"minDigits":1},"request":42}
 {"cmd":"autonumber","ids":[1],"options":{"start":1,"resetPerDisc":false,"setTotal":false,"keepLeadingZeros":true,"minDigits":1}}
 {"cmd":"openSummary","ids":[1,2,3,4],"forSave":false}

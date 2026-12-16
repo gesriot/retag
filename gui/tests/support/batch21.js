@@ -1,78 +1,117 @@
-// Additional UI assertions in the existing isolated WKWebView.
-// Use a pair of real selected test files and substitute only the displayed artist DTO.
-// Observe outbound commands synchronously before they reach the workspace.
+// The same batch controls on fresh fixtures, with form commands reaching the core.
 async function checkBatch21(ids) {
-  const pair = ids.slice(0,2);
-  await select17(pair);
-  await h20.wait(() => state.inspector?.mode === 'multi' && $('batchArtistsList'),'batch form');
-  const m=state.inspector.multi, original=m.artists, post=send;
-  const originalTargets=m.artistTargets;
-  const targets=pair.map(id=>({id,token:'batch21-'+id}));
-  const originalOpen = pendingMetadataOpen;
-  let outgoing=[], current, tests=[];
-  const start=(name,values=['Alpha','Beta'])=>{
-    // The intercepted IPC gets no open acknowledgement between independent cases.
-    pendingMetadataOpen = originalOpen;
-    current=name;
-    m.artists=values===null ? {mixed:true,common:null} : {mixed:false,common:values};
-    m.artistTargets=values===null ? null : targets;
-    batchSelectionKey='';
-    renderInspector();
-    outgoing=[];
+  const checks = [];
+  const mode = () => formFieldTest('artists').mode;
+  const active = () => $('bseg_artists').querySelector('.active')?.textContent;
+  const keep = () => mode() === 'keep' && active() === 'Не менять';
+  const pick = async (a, b) => {
+    selectRows([ids[a], ids[b]]);
+    await waitFormTest(() => !pendingSelection && state.selectedIds[0] === ids[a]
+      && state.selectedIds[1] === ids[b], 'batch21 pair');
   };
-  const add=()=>button20($('inspBody'),'+ Значение').click();
-  const box=()=>$('batchArtistsList');
-  const remove=(i=-1)=>[...box().querySelectorAll('.mv-row button')].at(i).click();
-  const type=(s,i=-1)=>type17(inputs20(box()).at(i),s);
-  const finish=(expected,way='flush')=>{
-    const mode=batchState.artists.mode;
-    const intended=expected?.action || 'keep';
-    const active=$('bseg_artists').querySelector('.active')?.textContent;
-    const correctLabel={keep:'Не менять',replace:'Заменить',clear:'Очистить'}[intended];
-    if (way==='save') key18('s');
-    else if(way==='extras') key18('e');
-    else flushAllPendingEdits();
-    const messages=outgoing.filter(x=>x.cmd==='applyBatchArtistRows'||x.cmd==='applyBatch'&&x.field==='artists');
-    let ok=mode===intended && active===correctLabel;
-    if (expected==null) ok=ok && !messages.length;
-    else if (messages.length===1 && expected.changes) {
-      const {cmd, targets: sentTargets, changes, additions}=messages[0];
-      ok=ok && cmd==='applyBatchArtistRows' && JSON.stringify(sentTargets)===JSON.stringify(targets) &&
-        JSON.stringify(changes)===JSON.stringify(expected.changes) &&
-        JSON.stringify(additions.map(row=>row.value))===JSON.stringify(expected.additions||[]);
-    } else ok=ok && messages.length===1 && messages[0].action===intended &&
-        JSON.stringify(messages[0].ids)===JSON.stringify(pair) &&
-        JSON.stringify(messages[0].values)===JSON.stringify(expected.values);
-    if(way==='save')ok=ok && outgoing.some(x=>x.cmd==='startSave');
-    if(way==='extras')ok=ok && outgoing.some(x=>x.cmd==='openSummary');
-    if(current==='other')ok=ok && outgoing.some(x=>x.cmd==='applyBatch'&&x.field==='album'&&x.value==='Edited');
-    tests.push({name:current,ok,mode,active,outgoing});
+  const list = () => [...$('batchArtistsList').querySelectorAll('.mv-row input')];
+  const add = async () => {
+    const n = list().length;
+    $('addBatchArtist').click();
+    await waitFormTest(() => list().length === n + 1, 'batch21 added row');
   };
-  try {
-    send=obj=>outgoing.push(JSON.parse(JSON.stringify(obj)));
-    start('plain',['  Cafe\u0301  ','','Old']);add();remove();finish(null,'save');
-    start('legacy',['Òåñò','Old']);add();remove();finish(null,'extras');
-    start('conflict',['Alpha']);add();remove();finish(null,'save');
-    start('draft',['Old','Extra','Old']);add();remove();finish(null);
-    start('unfilled');add();finish(null,'save');
-    start('twoBlanks');add();add();remove(-2);remove();finish(null);
-    start('redraw');add();renderInspector();remove();finish(null);
-    start('mixed',null);add();remove();finish(null);
-    start('empty',[]);add();remove();finish(null);
-    start('other');type17($('bf_album'),'Edited');add();remove();finish(null,'save');
-    start('existingDraft');type('Manual',0);add();remove();finish({action:'replace',changes:[{index:0,value:'Manual'}]});
-    start('explicit');button20($('bseg_artists'),'Заменить').click();add();remove();finish({action:'replace',values:['Alpha','Beta']});
-    start('newValue');add();type('New');finish({action:'replace',changes:[],additions:['New']},'save');
-    start('removeExisting');remove(0);finish({action:'replace',changes:[{index:0,value:null}]});
-    start('reset');add();button20($('bseg_artists'),'Не менять').click();finish(null);
-    start('clear');button20($('bseg_artists'),'Очистить').click();finish({action:'clear'});
-  } finally {
-    send=post;
-    pendingMetadataOpen = originalOpen;
-    m.artists=original;
-    m.artistTargets=originalTargets;
-    batchSelectionKey='';
-    renderInspector();
+  const remove = async (i = -1) => {
+    const n = list().length;
+    list().at(i).parentElement.querySelector('button').click();
+    await waitFormTest(() => list().length === n - 1, 'batch21 removed row');
+  };
+  const setMode = async (label, expected) => {
+    button20($('bseg_artists'), label).click();
+    await waitFormTest(() => mode() === expected && active() === label, 'batch21 '+label);
+  };
+  const ready = () => state.inspector.savePlan.readyToWriteIds.length;
+  const unchanged = () => !state.selectedIds.some(id=>state.rows.find(r=>r.id===id).modified);
+  const values = () => list().map(input=>readEditorText(input));
+  const check = (name, ok) => checks.push({name, ok, mode:mode(), active:active()});
+  const saveUnchanged = async blocked => {
+    key18('s');
+    await waitFormTest(() => blocked ? summaryData?.forSave : $('reportModal').classList.contains('on')
+      || $('toasts').textContent.includes('Без изменений'), 'batch21 unchanged save');
+    if (summaryData?.forSave) {
+      handleGlobalEscape();
+      await waitFormTest(() => !summaryData, 'batch21 save summary closed');
+    }
+    if ($('reportModal').classList.contains('on')) handleGlobalEscape();
+  };
+
+  for (const [name,a,b] of [['plain',0,1],['legacy',2,3],['conflict',4,5],['draft',6,7],
+    ['mixed',15,16],['empty',10,11]]) {
+    await pick(a,b);
+    const before = values();
+    await add();
+    await remove();
+    const noEdit = keep() && unchanged() && String(values()) === String(before);
+    if (name === 'plain' || name === 'conflict') {
+      await saveUnchanged(state.inspector.savePlan.notReadyIds.length > 0);
+    }
+    if (name === 'legacy') {
+      key18('e');
+      await waitFormTest(() => summaryData?.files[0]?.id === ids[a], 'batch21 metadata');
+      check(name, noEdit && summaryData.savePlan.notReadyIds.length === 1);
+      await finish17();
+    } else check(name, noEdit);
   }
-  return tests;
+
+  await pick(8,9);
+  await add();
+  check('unfilled', keep() && unchanged() && list().at(-1).value === '');
+  await saveUnchanged(false);
+  await add();
+  await remove(-2);
+  await remove();
+  check('twoBlanks', keep() && unchanged() && list().length === 2);
+  await add();
+  renderInspector();
+  await remove();
+  check('redraw', keep() && unchanged());
+
+  type17($('bf_album'),'Edited');
+  await add();
+  await remove();
+  check('other', keep() && ready() === 2 && formTextTest('album') === 'Edited'
+    && String(values()) === 'Alpha,Beta');
+  key18('s');
+  await waitFormTest(unchanged, 'batch21 album saved');
+  if ($('reportModal').classList.contains('on')) handleGlobalEscape();
+
+  type17(list()[0],'Manual');
+  await add();
+  await remove();
+  check('existingDraft', mode() === 'replace' && active() === 'Заменить' && ready() === 2
+    && String(values()) === 'Manual,Beta');
+  await setMode('Не менять','keep');
+  await setMode('Заменить','replace');
+  await add();
+  await remove();
+  check('explicit', mode() === 'replace' && active() === 'Заменить' && !unchanged()
+    && String(values()) === 'Alpha,Beta');
+  await setMode('Не менять','keep');
+  await remove(0);
+  check('removeExisting', mode() === 'replace' && active() === 'Заменить' && ready() === 2
+    && String(values()) === 'Beta');
+  await setMode('Не менять','keep');
+
+  await add();
+  $('bseg_artists').children[0].click();
+  await waitFormTest(() => list().length === 2, 'batch21 reset temporary row');
+  check('reset', keep() && unchanged());
+  await setMode('Очистить','clear');
+  check('clear', mode() === 'clear' && active() === 'Очистить' && ready() === 2
+    && list().every(input=>input.disabled && input.value === ''));
+  await setMode('Не менять','keep');
+
+  await add();
+  type17(list().at(-1),'New');
+  await settleFormTest();
+  check('newValue', mode() === 'replace' && active() === 'Заменить' && ready() === 2
+    && String(values()) === 'Alpha,Beta,New');
+  key18('s');
+  await waitFormTest(unchanged, 'batch21 artists saved');
+  if ($('reportModal').classList.contains('on')) handleGlobalEscape();
+  return checks;
 }

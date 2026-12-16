@@ -4,13 +4,15 @@ use crate::fs_macos::next_op_seq;
 use crate::list_edit::ListView;
 use crate::model::{AnalyzedFile, DecisionItem, FieldEdit, FileEntry, ManualEdits};
 use crate::workspace::{DraftReset, Workspace, basic_flag_exclusions};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 
 const ARTISTS: &str = "TPE1";
 const EMPTY_REPLACEMENT: &str = "Введите значение для замены или выберите «Очистить» для удаления";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum FormField {
     Title,
     Artists,
@@ -120,14 +122,16 @@ impl FormField {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum FieldMode {
     Keep,
     Replace,
     Clear,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FormView {
     /// Identifies the selection and the source layout used to build this form.
     pub token: String,
@@ -135,7 +139,8 @@ pub struct FormView {
     pub fields: Vec<FieldView>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FieldView {
     pub field: FormField,
     pub mode: FieldMode,
@@ -145,7 +150,8 @@ pub struct FieldView {
     pub warning: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SlotView {
     /// `value` for a scalar, or a source, group, or added row ID for a list.
     pub id: String,
@@ -155,7 +161,8 @@ pub struct SlotView {
     pub locked: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FormCommand {
     Input {
         field: FormField,
@@ -334,7 +341,6 @@ struct SessionSlot {
     baseline: String,
     initial: Option<String>,
     text: Option<String>,
-    typed: bool,
     locked: bool,
 }
 
@@ -345,7 +351,6 @@ impl From<SlotView> for SessionSlot {
             baseline: slot.baseline,
             initial: Some(slot.text.clone()),
             text: Some(slot.text),
-            typed: false,
             locked: slot.locked,
         }
     }
@@ -433,8 +438,7 @@ impl FieldSession {
         let replacing = match self.explicit {
             Some(FieldMode::Replace) => true,
             None if self.field != FormField::Artists || self.mixed => {
-                // An input can be blank even when it matches the displayed baseline.
-                self.slots.first().is_some_and(|slot| slot.typed)
+                self.slots.first().is_some_and(SessionSlot::changed)
             }
             _ => false,
         };
@@ -458,7 +462,6 @@ impl FieldSession {
                     .find(|s| s.id == slot)
                     .expect("validate_command accepted only known slots");
                 target.text = Some(text);
-                target.typed = true;
             }
             FormCommand::AddRow { .. } => {
                 if self.explicit == Some(FieldMode::Clear) {
@@ -469,7 +472,6 @@ impl FieldSession {
                     baseline: String::new(),
                     initial: None,
                     text: Some(String::new()),
-                    typed: false,
                     locked: false,
                 });
             }
@@ -486,7 +488,6 @@ impl FieldSession {
                     && self.earlier.len() > 1
                     && (self.mixed || self.earlier.iter().all(|saved| saved.list.ids.is_empty()));
                 self.slots[index].text = placeholder.then(String::new);
-                self.slots[index].typed = false;
             }
             FormCommand::SetMode { mode, .. } => self.explicit = Some(mode),
         }
@@ -655,17 +656,7 @@ impl Workspace {
         token: &str,
         command: FormCommand,
     ) -> Result<FormView, FormError> {
-        let selection = self.form_selection(ids);
-        let state = self
-            .form
-            .get_mut()
-            .expect("the form state mutex is never poisoned");
-        if state.selection.as_ref() != Some(&selection) || state.token != token {
-            return Err(FormError::StaleToken);
-        }
-        if self.any_saving(ids) {
-            return Err(FormError::Saving);
-        }
+        self.validate_form(ids, token)?;
         let view = self.form_view(ids);
         let field = command.field();
         let field_view = view
@@ -738,12 +729,40 @@ impl Workspace {
                     .form
                     .get_mut()
                     .expect("the form state mutex is never poisoned");
-                if session.explicit != Some(FieldMode::Keep) && state.selection.is_some() {
+                let keep_session = session.explicit != Some(FieldMode::Keep)
+                    && !(ids.len() == 1 && session.explicit == Some(FieldMode::Clear));
+                if keep_session && state.selection.is_some() {
                     state.fields.insert(field, session);
                 }
             }
         }
         Ok(self.form_view(ids))
+    }
+
+    /// Close the field sessions and display the drafts they left in the files.
+    pub fn form_finish(&mut self, ids: &[u64], token: &str) -> Result<FormView, FormError> {
+        self.validate_form(ids, token)?;
+        self.form
+            .get_mut()
+            .expect("the form state mutex is never poisoned")
+            .fields
+            .clear();
+        Ok(self.form_view(ids))
+    }
+
+    fn validate_form(&mut self, ids: &[u64], token: &str) -> Result<(), FormError> {
+        let selection = self.form_selection(ids);
+        let state = self
+            .form
+            .get_mut()
+            .expect("the form state mutex is never poisoned");
+        if state.selection.as_ref() != Some(&selection) || state.token != token {
+            return Err(FormError::StaleToken);
+        }
+        if self.any_saving(ids) {
+            return Err(FormError::Saving);
+        }
+        Ok(())
     }
 }
 
@@ -773,9 +792,15 @@ fn validate_command(
         FormCommand::AddRow { .. } if view.field != FormField::Artists => {
             return Err(FormError::FieldUnavailable);
         }
-        FormCommand::SetMode { mode, .. } if count == 1 && *mode != FieldMode::Keep => {
-            return Err(FormError::FieldUnavailable);
-        }
+        FormCommand::SetMode { mode, .. } if count == 1 => match mode {
+            FieldMode::Keep => {}
+            FieldMode::Clear if view.field == FormField::Artists => {
+                if view.slots.iter().any(|slot| slot.locked) {
+                    return Err(FormError::LockedSlot);
+                }
+            }
+            _ => return Err(FormError::FieldUnavailable),
+        },
         _ => {}
     }
     Ok(())
@@ -839,8 +864,20 @@ fn artist_slots(entries: &[&FileEntry]) -> (Vec<SlotView>, bool) {
         let Some(analysis) = &entry.analysis else {
             return (Vec::new(), false);
         };
-        let Some(view) = analysis.list_views.get(ARTISTS) else {
-            return (Vec::new(), false);
+        let Some(view) = analysis
+            .list_views
+            .get(ARTISTS)
+            .filter(|view| !view.ids.is_empty())
+        else {
+            return (
+                vec![SlotView {
+                    id: "new-form-empty".into(),
+                    baseline: String::new(),
+                    text: String::new(),
+                    locked: false,
+                }],
+                false,
+            );
         };
         let source: HashMap<_, _> = view.source_ids().into_iter().zip(&view.source).collect();
         let edit = entry.edits.list_edits.get(ARTISTS);
@@ -1193,12 +1230,15 @@ mod tests {
         assert_eq!(field(&before, artists).slots[0].text, "");
         assert_eq!(field(&before, artists).mode, FieldMode::Keep);
 
-        for blank in ["", " \t\u{a0}"] {
+        for (blank, expected_mode, warning) in [
+            ("", FieldMode::Keep, None),
+            (" \t\u{a0}", FieldMode::Replace, Some(EMPTY_REPLACEMENT)),
+        ] {
             let warned = send(ws, ids, input(artists, "row-0", blank));
             assert_eq!(warned.token, before.token);
             let view = field(&warned, artists);
-            assert_eq!(view.mode, FieldMode::Replace);
-            assert_eq!(view.warning.as_deref(), Some(EMPTY_REPLACEMENT));
+            assert_eq!(view.mode, expected_mode);
+            assert_eq!(view.warning.as_deref(), warning);
             assert_eq!(view.slots[0].text, blank);
             for (&id, draft) in ids.iter().zip(&earlier) {
                 assert_eq!(&ws.entry(id).expect("the fixture was added").edits, draft);
@@ -1217,6 +1257,32 @@ mod tests {
                     [" Group "]
                 );
             }
+        }
+    }
+
+    #[test]
+    fn finishing_a_batch_session_keeps_the_new_album_as_its_baseline() {
+        let mut files = Files::new(&[vec![frame("TALB", &["Old"])], vec![frame("TALB", &["Old"])]]);
+        let ws = &mut files.workspace;
+        let ids = &files.ids;
+        let album = FormField::Album;
+        let edited = send(ws, ids, input(album, "value", "New"));
+        assert_eq!(field(&edited, album).mode, FieldMode::Replace);
+        let finished = ws
+            .form_finish(ids, &edited.token)
+            .expect("the current form session can be finished");
+        let view = field(&finished, album);
+        assert_eq!(view.mode, FieldMode::Keep);
+        assert_eq!(view.slots[0].text, "New");
+        assert_eq!(view.slots[0].baseline, "New");
+
+        let kept = send(ws, ids, mode(album, FieldMode::Keep));
+        assert_eq!(field(&kept, album), view);
+        for &id in ids {
+            assert_eq!(
+                ws.entry(id).expect("the fixture was added").edits.album,
+                FieldEdit::Set("New".into())
+            );
         }
     }
 

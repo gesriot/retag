@@ -21,10 +21,10 @@ async function probe22(ids){
       if(i===8)type17($(name),'Changed');
       else {
         await input22($(name));
-        const field=()=>i===1?state.inspector.single.album:name==='fArtist_0'?state.inspector.single.artists[0]:state.inspector.single.title;
+        const field=()=>i===1?formTextTest('album'):name==='fArtist_0'?formTextTest('artists'):formTextTest('title');
         await h22.wait(()=>field()?.endsWith('1'),'interim '+letter);
         await erase22($(name));
-        flushAllPendingEdits();
+        await settleFormTest();
         await h22.wait(()=>!field()?.endsWith('1'),'return '+letter);
         if(i===7)type17($('fAlbum'),'Changed');
       }
@@ -56,7 +56,6 @@ async function probe22(ids){
       control17(el().parentElement,'Применить').click();
       await finish17();
     }
-    flushAllPendingEdits();
     await select17([ids[(i+1)%19]]);
     const changed=!!state.rows.find(r=>r.id===id).modified;
     checks.push({letter,changed,ok:changed==='HIS'.includes(letter)});
@@ -70,7 +69,7 @@ async function choose22(ids) {
     await h22.pick(ids[i]);
     const title=i===0?'Draft-A':'Draft-B';
     type17($('fTitle'),title);
-    await h22.wait(()=>state.inspector.single.title===title,'draft '+i);
+    await h22.wait(()=>formTextTest('title')===title,'draft '+i);
   }
   if(state.unsavedCount!==2 || state.selectedIds[0]!==ids[0])throw Error('initial selection');
   const row=document.querySelector('.vrow[data-id="'+ids[1]+'"]');
@@ -87,7 +86,7 @@ function click22(id, modifiers={}) {
 async function setTitle22(id, title) {
   await h22.pick(id);
   type17($('fTitle'),title);
-  await h22.wait(()=>state.inspector.single?.title===title,'received title ' + title);
+  await h22.wait(()=>formTextTest('title')===title,'received title ' + title);
 }
 
 async function scope22(ids) {
@@ -139,7 +138,7 @@ async function newer22(ids) {
   click22(ids[1]);
   await h22.wait(()=>!pendingSelection && state.inspector.single?.id===ids[1],'switched during save');
   type17($('fTitle'),'Newest-B');
-  await h22.wait(()=>state.inspector.single?.title==='Newest-B','newer draft');
+  await h22.wait(()=>formTextTest('title')==='Newest-B','newer draft');
   h22.report('newer22',{});
 }
 

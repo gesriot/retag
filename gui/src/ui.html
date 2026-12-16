@@ -803,16 +803,10 @@ let currentInspectionId = null;
 const syltPager = { request: 0, frameOffset: null, history: [], next: null };
 let currentBusyKind = null;
 
-// Per-field debounce map (ZERO input loss when typing Title + Album close together)
-// Key: `${fileId}:${field}` -> { timer, fn }
-const pendingSingleMap = new Map();
-
-// Live draft shadow for the currently displayed single file so background sync/SnapshotDone
-// NEVER overwrites actively typed characters, cursor position, or newly added blank artist rows!
-let singleDraftShadow = {
-  fileId: null,
-  fields: {},         // field -> string
-};
+const pendingFormInputs = new Map();
+const sentFormInputs = new Map();
+let formInputTimer = null;
+let focusAddedArtist = null;
 
 // Local empty extra editors opened via "+" without writing placeholder values until user enters text!
 // Key: `${fileId}:${logicalKey}` -> { fileId, logicalKey, kind, text }
@@ -820,28 +814,6 @@ const localNewExtras = new Map();
 // Active inline drafts inside existing extra editors in Summary so background updates & close never lose typing!
 // Key: safeId -> { fileId, logicalKey, kind, values, value, dirty }
 const inlineExtraDrafts = new Map();
-
-// Track batch field modes locally bound to the exact old group IDs so switching groups commits to OLD group!
-let batchSelectionKey = '';
-let batchSelectedIds = [];
-let batchState = resetBatchState();
-function resetBatchState() {
-  return Object.fromEntries(['album', 'year', 'disc', 'artists'].map(field => [field, initialBatchField(field)]));
-}
-
-function initialBatchField(field, multi) {
-  const dto = multi?.[field];
-  const common = dto?.mixed ? null : dto?.common;
-  if (field !== 'artists') {
-    const baseline = common ?? '';
-    return { mode: 'keep', explicit: false, baseline, val: baseline };
-  }
-  const baseline = common ?? [];
-  const rows = baseline.map((value, index) => ({ index, value }));
-  if (!rows.length && multi) rows.push(newBatchArtistRow());
-  return { mode: 'keep', explicit: false, baseline, rows, mixed: !!dto?.mixed,
-    targets: multi?.artistTargets, locked: multi?.lockedArtistRows ?? [] };
-}
 
 // Paginated raw hex/text viewer state
 let rawPager = {
@@ -866,7 +838,52 @@ const openCoverComparisons = new Set();
 const selectedEncodingSubgroup = new Set(); // "fileId|itemId"
 
 function send(obj) {
+  flushFormInputs();
+  postCommand(obj);
+}
+
+function postCommand(obj) {
   window.ipc.postMessage(JSON.stringify(obj));
+}
+
+function formInputKey(token, field, slot) {
+  return JSON.stringify([token, field, slot]);
+}
+
+function queueFormInput(input) {
+  const {formField: field, formSlot: slot} = input.dataset;
+  const form = state.inspector?.form;
+  if (!form || pendingSelection || $('inspBody').dataset.formToken !== form.token) return;
+  const {ids, token} = form;
+  pendingFormInputs.set(formInputKey(token, field, slot), {
+    cmd: 'form', ids, token, command: {kind: 'input', field, slot, text: readEditorText(input)}
+  });
+  formInputTimer ??= setTimeout(flushFormInputs, 45);
+}
+
+function flushFormInputs() {
+  clearTimeout(formInputTimer);
+  formInputTimer = null;
+  for (const [key, obj] of pendingFormInputs) {
+    sentFormInputs.set(key, (sentFormInputs.get(key) ?? 0) + 1);
+    postCommand(obj);
+  }
+  pendingFormInputs.clear();
+}
+
+function sendFormCommand(command) {
+  const form = state.inspector?.form;
+  if (!form || pendingSelection) return;
+  if (command.kind === 'addRow') {
+    const artists = form.fields.find(field => field.field === 'artists');
+    focusAddedArtist = {token: form.token, slots: new Set(artists.slots.map(slot => slot.id))};
+  }
+  send({cmd: 'form', ids: form.ids, token: form.token, command});
+}
+
+function finishForm() {
+  const form = state.inspector?.form;
+  if (form && !pendingSelection) send({cmd: 'formFinish', ids: form.ids, token: form.token});
 }
 
 function esc(s) {
@@ -1090,7 +1107,6 @@ document.addEventListener('keydown', (ev) => {
 
 function toggleAppMenu(e) {
   e.stopPropagation();
-  flushAllPendingEdits();
   $('appMenu').classList.toggle('on');
 }
 function closeAppMenu() { $('appMenu').classList.remove('on'); }
@@ -1109,97 +1125,8 @@ document.addEventListener('drop', (e) => {
 });
 
 // ============================================================================
-// Pending Edit Flush (Single + Batch + Extras) – ZERO INPUT LOSS!
+// Pending edits in Additional Metadata
 // ============================================================================
-
-function scheduleSingleEdit(id, field, fn) {
-  const key = `${id}:${field}`;
-  const prev = pendingSingleMap.get(key);
-  if (prev && prev.timer) clearTimeout(prev.timer);
-  const entry = {
-    fn,
-    timer: setTimeout(() => {
-      pendingSingleMap.delete(key);
-      fn();
-    }, 45),
-  };
-  pendingSingleMap.set(key, entry);
-}
-
-function flushPendingSingleInputs() {
-  if (pendingSingleMap.size === 0) return;
-  const entries = Array.from(pendingSingleMap.values());
-  pendingSingleMap.clear();
-  for (const item of entries) {
-    if (item.timer) clearTimeout(item.timer);
-    item.fn();
-  }
-}
-
-function hasPendingBatchEdits() {
-  return ['album', 'year', 'artists', 'disc'].some(f => batchState[f].mode !== 'keep');
-}
-
-function flushPendingBatchEdits(targetIds) {
-  const ids = targetIds && targetIds.length ? targetIds : batchSelectedIds;
-  if (!ids || !ids.length || !hasPendingBatchEdits()) return false;
-  let applied = 0;
-  const emptyReplacedLabels = [];
-  const fieldLabels = { album: 'Альбом', year: 'Год', disc: 'Номер диска', artists: 'Исполнитель' };
-
-  for (const field of ['album', 'year', 'disc']) {
-    const st = batchState[field];
-    if (st.mode === 'replace') {
-      if (!(st.val || '').trim()) {
-        // NEVER turn empty batch Replace into silent Clear! Keep individual values intact!
-        emptyReplacedLabels.push(fieldLabels[field]);
-        batchState[field] = initialBatchField(field, state.inspector?.multi);
-      } else {
-        send({ cmd: 'applyBatch', ids, field, action: 'replace', value: st.val });
-        applied++;
-      }
-    } else if (st.mode === 'clear') {
-      send({ cmd: 'applyBatch', ids, field, action: 'clear' });
-      applied++;
-    }
-  }
-  const artists = batchState.artists;
-  if (artists.mode === 'replace') {
-    if (emptyBatchReplace('artists')) {
-      emptyReplacedLabels.push(fieldLabels.artists);
-      batchState.artists = initialBatchField('artists', state.inspector?.multi);
-    } else if (artists.explicit || artists.mixed) {
-      const values = artists.rows.map(row => row.value).filter(value => value.trim());
-      send({ cmd: 'applyBatch', ids, field: 'artists', action: 'replace', values });
-      applied++;
-    } else if (artists.targets && artists.targets.length === ids.length &&
-        artists.targets.every((target, index) => target.id === ids[index])) {
-      send({ cmd: 'applyBatchArtistRows', targets: artists.targets, ...batchArtistChanges(artists) });
-      applied++;
-    } else {
-      app.toast('Дождитесь чтения списка исполнителей и повторите правку', 'warn');
-      batchState.artists = initialBatchField('artists', state.inspector?.multi);
-      renderInspector();
-    }
-  } else if (artists.mode === 'clear') {
-    send({ cmd: 'applyBatch', ids, field: 'artists', action: 'clear' });
-    applied++;
-  }
-
-  if (emptyReplacedLabels.length > 0) {
-    app.toast(
-      `Поле «${emptyReplacedLabels.join('», «')}» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите значение или выберите «Очистить»`,
-      'warn'
-    );
-  }
-  if (applied > 0) {
-    batchState = resetBatchState();
-    batchSelectionKey = '';
-  } else if (emptyReplacedLabels.length > 0 && state.inspector && state.inspector.mode === 'multi') {
-    renderInspector();
-  }
-  return applied > 0;
-}
 
 function flushSummaryInlineEditors() {
   flushListInputs();
@@ -1214,14 +1141,6 @@ function flushSummaryInlineEditors() {
       commitExtraText(dr.fileId, dr.logicalKey, dr.kind, safeId);
     }
   }
-}
-
-function flushAllPendingEdits() {
-  flushPendingSingleInputs();
-  if (state.inspector && state.inspector.mode === 'multi' && hasPendingBatchEdits()) {
-    flushPendingBatchEdits(batchSelectedIds.length ? batchSelectedIds : state.selectedIds);
-  }
-  flushSummaryInlineEditors();
 }
 
 // ============================================================================
@@ -1252,7 +1171,6 @@ function syncSelectionControls() {
 
 function selectRows(ids) {
   if ($('summaryModal').classList.contains('on')) return;
-  flushAllPendingEdits();
   const current = selectionIds();
   if (ids.length === current.length && ids.every((id,index) => id === current[index])) return;
   const request = ++selectionRequest;
@@ -1363,7 +1281,6 @@ vlist.addEventListener('keydown', (ev) => {
 // ============================================================================
 
 function toggleSort(col) {
-  flushAllPendingEdits();
   let asc = true;
   if (state.sortMode && state.sortMode.column && state.sortMode.column.column === col) {
     asc = !state.sortMode.column.ascending;
@@ -1373,7 +1290,6 @@ function toggleSort(col) {
 
 function moveSel(dir) {
   if (!selectionIds().length) return;
-  flushAllPendingEdits();
   send({ cmd: 'moveSelected', direction: dir });
 }
 
@@ -1417,20 +1333,6 @@ function readEditorText(el) {
 function inlineEditorValue(value,sourceHasBreaks) {
   const mode = sourceHasBreaks || /[\r\n]/.test(value) ? 'inline' : '';
   return `value="${esc(displayEditorText(value,mode))}"${mode ? ` data-line-breaks="${mode}"` : ''}`;
-}
-
-function effectiveSingleFieldValue(fileId, field, serverValue, activeId) {
-  const key = `${fileId}:${field}`;
-  const inputIdMap = { title: 'fTitle', album: 'fAlbum', year: 'fYear', track: 'fTrack', disc: 'fDisc' };
-  if (singleDraftShadow.fileId === fileId) {
-    if (pendingSingleMap.has(key) && field in singleDraftShadow.fields) {
-      return singleDraftShadow.fields[field];
-    }
-    if (activeId && activeId === inputIdMap[field] && $(activeId)) {
-      return readEditorText($(activeId));
-    }
-  }
-  return serverValue;
 }
 
 // An empty control lives only in this window. Commit a single row by its source ID.
@@ -1481,18 +1383,13 @@ function flushListInputs() {
 function listInput(fileId,key,rowId,value) {
   const draft = {fileId,key,rowId,value,sequence:++listSequence,sent:false};
   listInputs.set(fileId+':'+key+':'+rowId,draft);
-  if (key==='TPE1' && value) scheduleSingleEdit(fileId,'row-'+rowId,flushListInputs);
-}
-function redrawList(key) {
-  if (key==='TPE1') renderInspector();
-  else renderSummaryModal();
 }
 function addListControl(fileId,key,container) {
   const form = fileId+':'+key;
   const controls = listControls.get(form) || [];
   controls.push(nextListId());
   listControls.set(form,controls);
-  redrawList(key);
+  renderSummaryModal();
   const inputs=$(container)?.querySelectorAll('input');
   inputs?.[inputs.length-1]?.focus();
 }
@@ -1506,7 +1403,7 @@ function removeListControl(fileId,key,rowId) {
     flushListInputs();
   }
   listControls.set(form,controls.filter(id=>id!==rowId));
-  redrawList(key);
+  renderSummaryModal();
 }
 function listRowHtml(fileId,key,rows,inputPrefix,disabled,sourceLineBreakIds) {
   return rows.map((row,i) => {
@@ -1544,40 +1441,21 @@ function renderInspector() {
   if (pendingSelection) return;
   const insp = state.inspector;
   const body = $('inspBody');
-  const activeEl = document.activeElement;
-  const activeId = activeEl && body.contains(activeEl) ? activeEl.id : null;
-  const selStart = activeEl && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
-  const selEnd = activeEl && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
-
-  if (!insp || insp.mode === 'none') {
-    singleDraftShadow = { fileId: null, fields: {} };
-    batchSelectionKey = '';
-    batchSelectedIds = [];
-    batchState = resetBatchState();
+  const form = insp?.form;
+  if (!form) {
+    delete body.dataset.formToken;
+    focusAddedArtist = null;
     body.innerHTML = '<div class="insp-empty">Выберите один или несколько файлов в списке слева</div>';
     renderSaveFooter(null);
     return;
   }
+  const fields = Object.fromEntries(form.fields.map(field => [field.field, field]));
 
   if (insp.mode === 'single' && insp.single) {
     const s = insp.single;
-    if (singleDraftShadow.fileId !== s.id) {
-      singleDraftShadow = { fileId: s.id, fields: {} };
-    }
-    batchSelectionKey = '';
-    batchSelectedIds = [];
-    batchState = resetBatchState();
-
     const disabled = !!s.fsRestriction;
     const errFor = (fld) => s.inputErrors.find(e => e.field === fld);
     const v1Tag = (on) => on ? '<span class="v1-tag" title="Значение взято из ID3v1 – может быть обрезано (30 байт) или устареть">ID3v1 · может быть обрезано</span>' : '';
-
-    const valTitle = effectiveSingleFieldValue(s.id, 'title', s.title, activeId);
-    const valAlbum = effectiveSingleFieldValue(s.id, 'album', s.album, activeId);
-    const valYear = effectiveSingleFieldValue(s.id, 'year', s.year, activeId);
-    const valTrack = effectiveSingleFieldValue(s.id, 'track', s.track, activeId);
-    const valDisc = effectiveSingleFieldValue(s.id, 'disc', s.disc, activeId);
-    const artists = listRows(s.id,'TPE1',s.artistRowIds,s.artists,s.unmatchedArtistRowIds);
 
     let html = `
       <div class="insp-title">
@@ -1606,64 +1484,70 @@ function renderInspector() {
     }
     html += inspectorReviewBanner(insp);
 
-    // 1. Title
-    html += `<div class="field">
-      <div class="field-head"><label class="flabel" for="fTitle">Название трека</label>${v1Tag(s.titleFromId3v1)}</div>
-      <input type="text" id="fTitle" ${inlineEditorValue(valTitle,s.titleSourceLineBreaks)} ${disabled?'disabled':''}
-        oninput="onSingleTextInput(${s.id}, 'title', readEditorText(this))">
-      ${s.titleSourceLineBreaks || /[\r\n]/.test(valTitle) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
-    </div>`;
+    // Title and its source notation
+    const titleBreaks = s.titleSourceLineBreaks || formSlotHasBreaks(fields.title.slots[0]);
+    html += `
+      <div class="field">
+        <div class="field-head"><label class="flabel" for="fTitle">Название трека</label>${v1Tag(s.titleFromId3v1)}</div>
+        ${renderFormInput(fields.title, fields.title.slots[0], 'fTitle', {sourceHasBreaks: titleBreaks})}
+        ${titleBreaks ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+      </div>`;
 
-    // 2. Artists (multi-value rows)
+    const artists = fields.artists;
     html += `<div class="field">
       <div class="field-head">
         <label class="flabel">Исполнитель</label>
         <div class="row-flex">${v1Tag(s.artistsFromId3v1)}
-          ${!disabled ? `<button class="sm" onclick="addListControl(${s.id},'TPE1','singleArtistsList')">+ Значение</button>` : ''}
-          ${!disabled && s.artists.length ? `<button class="sm danger" ${s.unmatchedArtistRowIds.length?'disabled':''} onclick="flushListInputs(); listControls.delete('${s.id}:TPE1'); send({cmd:'editSingle',id:${s.id},field:'artists',action:'clear'})">Очистить</button>` : ''}
+          ${renderAddArtist('addSingleArtist', artists.editable)}
+          ${artists.editable && artists.slots.some(slot => slot.text || !slot.id.startsWith('new-')) ?
+            `<button class="sm danger" ${artists.slots.some(slot => slot.locked) ? 'disabled' : ''}
+              onclick="sendFormCommand({kind:'setMode',field:'artists',mode:'clear'})">Очистить</button>` : ''}
         </div>
       </div>
       <div class="mv-list" id="singleArtistsList">
-        ${listRowHtml(s.id,'TPE1',artists,'fArtist_',disabled,s.artistSourceLineBreakIds)}
+        ${artists.slots.map((slot, i) => {
+          const hasBreaks = s.artistSourceLineBreakIds.includes(slot.id) || formSlotHasBreaks(slot);
+          return `<div class="mv-row">
+            ${renderFormInput(artists, slot, 'fArtist_' + i, {sourceHasBreaks: hasBreaks, label: 'Исполнитель · значение ' + (i + 1)})}
+            ${artists.slots.length > 1 ? renderRemoveArtist(artists, slot) : ''}
+          </div>
+          ${hasBreaks ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+          ${slot.locked ? `<div class="field-hint">Строка ждёт решения о несопоставленной правке
+            <button class="sm" onclick="openListReview(${s.id},'TPE1')">К вопросу</button></div>` : ''}`;
+        }).join('')}
       </div>
     </div>`;
 
-    // 3. Album
+    const albumBreaks = s.albumSourceLineBreaks || formSlotHasBreaks(fields.album.slots[0]);
     html += `<div class="field">
       <div class="field-head"><label class="flabel" for="fAlbum">Альбом</label>${v1Tag(s.albumFromId3v1)}</div>
-      <input type="text" id="fAlbum" ${inlineEditorValue(valAlbum,s.albumSourceLineBreaks)} ${disabled?'disabled':''}
-        oninput="onSingleTextInput(${s.id}, 'album', readEditorText(this))">
-      ${s.albumSourceLineBreaks || /[\r\n]/.test(valAlbum) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+      ${renderFormInput(fields.album, fields.album.slots[0], 'fAlbum', {sourceHasBreaks: albumBreaks})}
+      ${albumBreaks ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
     </div>`;
 
-    // 4. Year (+ full date note + clear semantics)
     const yErr = errFor('year');
     html += `<div class="field">
       <div class="field-head"><label class="flabel" for="fYear">Год</label>${v1Tag(s.yearFromId3v1)}</div>
-      <input type="text" id="fYear" class="${yErr?'invalid':''}" value="${esc(valYear)}" placeholder="Например, 2024" ${disabled?'disabled':''}
-        oninput="onSingleTextInput(${s.id}, 'year', this.value)">
+      ${renderFormInput(fields.year, fields.year.slots[0], 'fYear', {placeholder: 'Например, 2024', invalid: !!yErr})}
       ${s.fullDate ? `<div class="field-hint">Полная дата: <strong>${esc(s.fullDate)}</strong> – при замене года остальные части сохраняются, при очистке удаляется вся дата</div>` : ''}
       ${s.restrictedSourceDate ? `<div class="field-hint">Исходная дата <strong>${esc(s.restrictedSourceDate)}</strong> – при исключении она целиком удаляется из итогового тега</div>` : ''}
       ${yErr ? `<div class="field-err">
         <span>${esc(yErr.message)}</span>
-        ${yErr.canKeepYearOnly ? `<div><button class="sm" onclick="keepYearOnly(${s.id})">Оставить только год (${esc(s.year)})</button></div>` : ''}
+        ${yErr.canKeepYearOnly ? `<div><button class="sm" onclick="send({cmd:'keepYearOnly',id:${s.id}})">Оставить только год (${esc(fields.year.slots[0].text)})</button></div>` : ''}
       </div>` : ''}
     </div>`;
 
-    // 5. Track & Disc
     const trErr = errFor('track');
     const dcErr = errFor('disc');
     html += `<div class="field-row-2">
       <div class="field">
         <div class="field-head"><label class="flabel" for="fTrack">Номер трека</label>${v1Tag(s.trackFromId3v1)}</div>
-        <input type="text" id="fTrack" class="${trErr?'invalid':''}" value="${esc(valTrack)}" placeholder="3 или 3/12" ${disabled?'disabled':''}
-          oninput="onSingleTextInput(${s.id}, 'track', this.value)">
+        ${renderFormInput(fields.track, fields.track.slots[0], 'fTrack', {placeholder: '3 или 3/12', invalid: !!trErr})}
         <div class="field-hint">Номер или «номер/всего»</div>
       </div>
       <div class="field">
         <div class="field-head"><label class="flabel" for="fDisc">Номер диска</label></div>
-        <input type="text" id="fDisc" class="${dcErr?'invalid':''}" value="${esc(valDisc)}" placeholder="1 или 1/2" ${disabled?'disabled':''}
-          oninput="onSingleTextInput(${s.id}, 'disc', this.value)">
+        ${renderFormInput(fields.disc, fields.disc.slots[0], 'fDisc', {placeholder: '1 или 1/2', invalid: !!dcErr})}
         <div class="field-hint">Номер или «номер/всего»</div>
       </div>
     </div>`;
@@ -1687,39 +1571,16 @@ function renderInspector() {
               : 'Передняя обложка отсутствует'}
           </div>
           ${!disabled ? `<div class="cover-btns">
-            <button class="sm" onclick="flushAllPendingEdits(); send({cmd:'pickFrontCover',ids:[${s.id}]})">${s.frontCover ? 'Заменить…' : 'Добавить…'}</button>
-            ${s.frontCover ? `<button class="sm danger" onclick="flushAllPendingEdits(); send({cmd:'clearFrontCover',ids:[${s.id}]})">Удалить</button>` : ''}
+            <button class="sm" onclick="send({cmd:'pickFrontCover',ids:[${s.id}]})">${s.frontCover ? 'Заменить…' : 'Добавить…'}</button>
+            ${s.frontCover ? `<button class="sm danger" onclick="send({cmd:'clearFrontCover',ids:[${s.id}]})">Удалить</button>` : ''}
           </div>` : ''}
         </div>
       </div>
     </div>`;
 
-    body.innerHTML = html;
-
-    if (activeId) {
-      const el = restoreListFocus(body,activeId,activeEl.dataset.listRow);
-      if (el?.tagName === 'INPUT' && !el.disabled) {
-        el.focus();
-        if (selStart !== null && selEnd !== null) {
-          try { el.setSelectionRange(selStart, selEnd); } catch (_) {}
-        }
-      }
-    }
+    updateFormBody(body, form, html);
   } else if (insp.mode === 'multi' && insp.multi) {
-    singleDraftShadow = { fileId: null, fields: {} };
     const m = insp.multi;
-    const key = state.selectedIds.join(',');
-    if (key !== batchSelectionKey) {
-      batchSelectionKey = key;
-      batchSelectedIds = [...state.selectedIds];
-      batchState = resetBatchState();
-    }
-    for (const field of ['album', 'year', 'disc', 'artists']) {
-      const st = batchState[field];
-      const hasExtraRows = field === 'artists' && st.rows.length > Math.max(1, st.baseline.length);
-      if (st.mode === 'keep' && !hasExtraRows) batchState[field] = initialBatchField(field, m);
-    }
-
     let html = `
       <div class="insp-title">
         <div class="name">Выбрано файлов: ${m.count}</div>
@@ -1745,22 +1606,22 @@ function renderInspector() {
     }
 
     html += inspectorReviewBanner(insp);
-    // Track Autonumbering button (Title & manual Track disabled in batch mode)
-    html += `<div class="field">
-      <div class="field-head"><label class="flabel">Название и номер трека</label></div>
-      <div class="field-hint">При групповом выборе название и ручной номер трека недоступны</div>
-      <div><button class="sm primary" onclick="openAutonumberModal()">Автонумерация выбранных (${m.count})…</button></div>
-    </div>`;
+    if (!fields.title.editable && !fields.track.editable) {
+      html += `<div class="field">
+        <div class="field-head"><label class="flabel">Название и номер трека</label></div>
+        <div class="field-hint">При групповом выборе название и ручной номер трека недоступны</div>
+        <div><button class="sm primary" onclick="openAutonumberModal()">Автонумерация выбранных (${m.count})…</button></div>
+      </div>`;
+    }
 
-    html += renderBatchArtistsField();
-    html += renderBatchTextField('album', 'Альбом', m.album, 'Альбом');
-    html += renderBatchTextField('year', 'Год', m.year, 'Например, 2024', 'Очистка удалит всю дату (TDRC) у выбранных файлов');
-    html += renderBatchTextField('disc', 'Номер диска', m.disc, '1 или 1/2', 'Номер или «номер/всего», без автоподстановки');
+    html += renderBatchArtistsField(fields.artists);
+    html += renderBatchTextField(fields.album, 'Альбом', 'Альбом');
+    html += renderBatchTextField(fields.year, 'Год', 'Например, 2024', 'Очистка удалит всю дату (TDRC) у выбранных файлов');
+    html += renderBatchTextField(fields.disc, 'Номер диска', '1 или 1/2', 'Номер или «номер/всего», без автоподстановки');
 
-    const hasPendingBatch = hasPendingBatchEdits();
+    const canFinish = form.fields.some(field => field.mode !== 'keep' || field.warning);
     html += `<div class="row-flex">
-      <button class="sm primary" id="btnApplyBatch" ${hasPendingBatch ? '' : 'disabled'} onclick="commitStagedBatchEdits()">Применить правки к ${m.count} ${declFiles(m.count, 'dative')}</button>
-      ${hasPendingBatch ? `<button class="sm" onclick="batchState=resetBatchState(); renderInspector()">Сбросить форму</button>` : ''}
+      <button class="sm primary" id="btnFinishBatch" ${canFinish ? '' : 'disabled'} onclick="finishForm()">Готово</button>
     </div>`;
 
     // Batch Front Cover
@@ -1773,182 +1634,132 @@ function renderInspector() {
         <div class="cover-info">
           <div class="cover-meta">${esc(m.frontCoverSummary)}</div>
           <div class="cover-btns">
-            <button class="sm" onclick="flushAllPendingEdits(); send({cmd:'pickFrontCover',ids:state.selectedIds})">Заменить у всех…</button>
-            <button class="sm danger" onclick="flushAllPendingEdits(); send({cmd:'clearFrontCover',ids:state.selectedIds})">Удалить у всех</button>
+            <button class="sm" onclick="send({cmd:'pickFrontCover',ids:state.selectedIds})">Заменить у всех…</button>
+            <button class="sm danger" onclick="send({cmd:'clearFrontCover',ids:state.selectedIds})">Удалить у всех</button>
           </div>
         </div>
       </div>
       <div class="field-hint">Замена и удаление затрагивают только передние обложки; буклеты и задние стороны сохраняются</div>
     </div>`;
 
-    body.innerHTML = html;
-    if (activeId && $(activeId)) {
-      const el = $(activeId);
-      if (el.tagName === 'INPUT') {
-        el.focus();
-        if (selStart !== null && selEnd !== null) {
-          try { el.setSelectionRange(selStart, selEnd); } catch (_) {}
-        }
-      }
-    }
+    updateFormBody(body, form, html);
   }
 
   renderSaveFooter(insp.savePlan);
 }
 
-function renderBatchSeg(field, mode) {
-  return `<div class="seg" id="bseg_${field}">
-    <button class="${mode==='keep'?'active':''}" onclick="setBatchMode('${field}','keep')">Не менять</button>
-    <button class="${mode==='replace'?'active rep':''}" onclick="setBatchMode('${field}','replace')">Заменить</button>
-    <button class="${mode==='clear'?'active clr':''}" onclick="setBatchMode('${field}','clear')">Очистить</button>
+function updateFormBody(body, form, html) {
+  const sameForm = body.dataset.formToken === form.token;
+  const active = sameForm && body.contains(document.activeElement) ? document.activeElement : null;
+  const activeField = active?.dataset.formField;
+  const activeSlot = active?.dataset.formSlot;
+  const start = active?.selectionStart;
+  const end = active?.selectionEnd;
+  const direction = active?.selectionDirection;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const editors = [...template.content.querySelectorAll('[data-form-slot]')];
+  if (sameForm && (pendingFormInputs.size || sentFormInputs.size)) {
+    const current = new Map([...body.querySelectorAll('[data-form-slot]')].map(input => [
+      formInputKey(form.token, input.dataset.formField, input.dataset.formSlot), input
+    ]));
+    for (const [i, editor] of editors.entries()) {
+      const key = formInputKey(form.token, editor.dataset.formField, editor.dataset.formSlot);
+      const old = current.get(key);
+      if (old && (pendingFormInputs.has(key) || sentFormInputs.has(key))) {
+        old.id = editor.id;
+        editor.replaceWith(old);
+        editors[i] = old;
+      }
+    }
+  }
+  body.replaceChildren(template.content);
+  body.dataset.formToken = form.token;
+
+  if (focusAddedArtist?.token === form.token) {
+    const added = editors.find(input => input.dataset.formField === 'artists' &&
+      !focusAddedArtist.slots.has(input.dataset.formSlot));
+    if (added && !added.disabled) {
+      focusAddedArtist = null;
+      added.focus();
+      return;
+    }
+  } else {
+    focusAddedArtist = null;
+  }
+  const editor = editors.find(input => input.dataset.formField === activeField && input.dataset.formSlot === activeSlot);
+  if (editor && !editor.disabled) {
+    editor.focus({preventScroll:true});
+    if (start != null && end != null) editor.setSelectionRange(start, end, direction);
+  }
+}
+
+function formSlotHasBreaks(slot) {
+  return /[\r\n]/.test(slot.baseline) || /[\r\n]/.test(slot.text);
+}
+
+function renderFormInput(field, slot, id, {placeholder = '', sourceHasBreaks = false, invalid = false, label = ''} = {}) {
+  return `<input type="text" id="${id}" class="${invalid ? 'invalid' : ''}"
+    ${inlineEditorValue(slot.text, sourceHasBreaks)} placeholder="${esc(placeholder)}"
+    data-form-field="${field.field}" data-form-slot="${esc(slot.id)}"
+    ${label ? `aria-label="${esc(label)}"` : ''}
+    ${!field.editable || slot.locked || field.mode === 'clear' ? 'disabled' : ''}
+    oninput="queueFormInput(this)">`;
+}
+
+function renderAddArtist(id, editable) {
+  return `<button class="sm" id="${id}" ${editable ? '' : 'disabled'}
+    onclick="sendFormCommand({kind:'addRow',field:'artists'})">+ Значение</button>`;
+}
+
+function renderRemoveArtist(field, slot) {
+  return `<button class="sm icon-btn" title="Удалить значение" ${field.editable && !slot.locked ? '' : 'disabled'}
+    onclick="sendFormCommand({kind:'removeRow',field:'artists',slot:${jsAttr(slot.id)}})">✕</button>`;
+}
+
+function renderBatchSeg(field) {
+  return `<div class="seg" id="bseg_${field.field}">
+    ${[['keep','Не менять',''], ['replace','Заменить',' rep'], ['clear','Очистить',' clr']].map(([mode, label, cls]) =>
+      `<button class="${field.mode === mode ? 'active' + cls : ''}" ${field.editable ? '' : 'disabled'}
+        onclick="sendFormCommand({kind:'setMode',field:'${field.field}',mode:'${mode}'})">${label}</button>`
+    ).join('')}
   </div>`;
 }
 
-function renderBatchTextField(field, label, dto, placeholder, hint) {
-  const st = batchState[field];
-  const ph = dto.mixed && st.mode === 'keep' ? 'Разные значения' : placeholder;
-  const val = st.mode === 'clear' ? '' : st.val;
-  const hasBreaks = /[\r\n]/.test(st.baseline);
+function renderFormWarning(field) {
+  return `<div class="field-hint" id="bwarn_${field.field}" style="color:var(--warn);display:${field.warning ? 'block' : 'none'}">${esc(field.warning)}</div>`;
+}
+
+function renderBatchTextField(field, label, placeholder, hint) {
+  const slot = field.slots[0];
+  const hasBreaks = formSlotHasBreaks(slot);
+  const ph = field.mixed && field.mode === 'keep' ? 'Разные значения' : placeholder;
   return `<div class="field">
-    <div class="field-head"><label class="flabel">${esc(label)}</label>${renderBatchSeg(field, st.mode)}</div>
-    <input type="text" id="bf_${field}" ${inlineEditorValue(val, hasBreaks)} placeholder="${esc(ph)}" data-batch-placeholder="${esc(placeholder)}"
-      ${st.mode==='clear' ? 'disabled' : ''}
-      oninput="onBatchTextInput('${field}', readEditorText(this))">
-    ${hasBreaks || /[\r\n]/.test(val) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
-    <div class="field-hint" id="bwarn_${field}" style="color:var(--warn);display:${emptyBatchReplace(field)?'block':'none'}">Введите значение для замены или выберите «Очистить» для удаления</div>
+    <div class="field-head"><label class="flabel" for="bf_${field.field}">${esc(label)}</label>${renderBatchSeg(field)}</div>
+    ${renderFormInput(field, slot, 'bf_' + field.field, {placeholder: ph, sourceHasBreaks: hasBreaks})}
+    ${hasBreaks ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    ${renderFormWarning(field)}
     ${hint ? `<div class="field-hint">${esc(hint)}</div>` : ''}
   </div>`;
 }
 
-function renderBatchArtistsField() {
-  const st = batchState.artists;
-  const ph = st.mixed && st.mode === 'keep' ? 'Разные значения' : 'Исполнитель';
-  const rows = st.mode === 'clear' ? [{ value: '' }] : st.rows;
-  const hasBreaks = row => /[\r\n]/.test(st.baseline[row.index] ?? '');
+function renderBatchArtistsField(field) {
+  const ph = field.mixed && field.mode === 'keep' ? 'Разные значения' : 'Исполнитель';
   return `<div class="field">
-    <div class="field-head"><label class="flabel">Исполнитель</label>${renderBatchSeg('artists', st.mode)}</div>
+    <div class="field-head"><label class="flabel">Исполнитель</label>${renderBatchSeg(field)}</div>
     <div class="mv-list" id="batchArtistsList">
-      ${rows.map((row, i) => {
-        const locked = !st.explicit && st.locked.includes(row.index);
-        return `<div class="mv-row">
-        <input type="text" id="bf_artist_${i}" ${inlineEditorValue(row.value, hasBreaks(row))} placeholder="${esc(i===0?ph:'Дополнительный исполнитель')}"
-          ${st.mode==='clear'||locked?'disabled':''}
-          oninput="onBatchArtistInput(${i}, readEditorText(this))">
-        ${rows.length > 1 && st.mode!=='clear' && !locked ? `<button class="sm icon-btn" onclick="removeBatchArtistRow(${i})">✕</button>` : ''}
-      </div>`;
-      }).join('')}
+      ${field.slots.map((slot, i) => `<div class="mv-row">
+        ${renderFormInput(field, slot, 'bf_artist_' + i, {
+          placeholder: i === 0 ? ph : 'Дополнительный исполнитель',
+          sourceHasBreaks: formSlotHasBreaks(slot), label: 'Исполнитель · значение ' + (i + 1)
+        })}
+        ${field.slots.length > 1 && field.mode !== 'clear' ? renderRemoveArtist(field, slot) : ''}
+      </div>`).join('')}
     </div>
-    ${rows.some(row => hasBreaks(row) || /[\r\n]/.test(row.value)) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
-    <div class="field-hint" id="bwarn_artists" style="color:var(--warn);display:${emptyBatchReplace('artists')?'block':'none'}">Введите исполнителя для замены или выберите «Очистить» для удаления</div>
-    ${st.mode!=='clear' ? `<div><button class="sm" onclick="addBatchArtistRow()">+ Значение</button></div>` : ''}
+    ${field.slots.some(formSlotHasBreaks) ? `<div class="field-hint">${inlineLineBreakHint}</div>` : ''}
+    ${renderFormWarning(field)}
+    ${field.mode !== 'clear' ? `<div>${renderAddArtist('addBatchArtist', field.editable)}</div>` : ''}
   </div>`;
-}
-
-function emptyBatchReplace(field) {
-  const st = batchState[field];
-  return st.mode === 'replace' && (field === 'artists'
-    ? st.rows.every(row => !row.value.trim())
-    : !st.val.trim());
-}
-
-function syncBatchFieldMode(field) {
-  const st = batchState[field];
-  const input = $(field === 'artists' ? 'bf_artist_0' : `bf_${field}`);
-  if (input) {
-    const mixed = field === 'artists' ? st.mixed : state.inspector?.multi?.[field]?.mixed;
-    input.placeholder = st.mode === 'keep' && mixed ? 'Разные значения'
-      : field === 'artists' ? 'Исполнитель' : input.dataset.batchPlaceholder;
-  }
-  const seg = $(`bseg_${field}`);
-  if (seg) {
-    const btns = seg.querySelectorAll('button');
-    if (btns.length === 3) {
-      btns[0].className = st.mode === 'keep' ? 'active' : '';
-      btns[1].className = st.mode === 'replace' ? 'active rep' : '';
-      btns[2].className = st.mode === 'clear' ? 'active clr' : '';
-    }
-  }
-  const warnEl = $(`bwarn_${field}`);
-  if (warnEl) {
-    warnEl.style.display = emptyBatchReplace(field) ? 'block' : 'none';
-  }
-  const applyBtn = $('btnApplyBatch');
-  if (applyBtn) applyBtn.disabled = !hasPendingBatchEdits();
-}
-
-function setBatchMode(field, mode) {
-  if (mode !== 'replace' || batchState[field].mode === 'clear') {
-    batchState[field] = initialBatchField(field, state.inspector.multi);
-  }
-  const st = batchState[field];
-  st.explicit = mode !== 'keep';
-  st.mode = mode;
-  renderInspector();
-}
-
-function onBatchTextInput(field, val) {
-  const st = batchState[field];
-  st.mode = st.explicit || val !== st.baseline ? 'replace' : 'keep';
-  st.val = val;
-  syncBatchFieldMode(field);
-}
-
-function newBatchArtistRow() {
-  return { id: nextListId(), value: '' };
-}
-
-function batchArtistChanges(st) {
-  const sourceRows = new Map(st.rows.filter(row => row.index != null).map(row => [row.index, row.value]));
-  const changes = st.baseline.flatMap((original, index) => {
-    const value = sourceRows.get(index) ?? null;
-    return value === original ? [] : [{ index, value }];
-  });
-  const additions = st.rows.filter(row => row.index == null && row.value.trim());
-  return { changes, additions };
-}
-
-function updateBatchArtistsMode(st) {
-  const { changes, additions } = batchArtistChanges(st);
-  st.mode = st.explicit || changes.length || additions.length ? 'replace' : 'keep';
-}
-
-function onBatchArtistInput(idx, val) {
-  const st = batchState.artists;
-  st.rows[idx].value = val;
-  updateBatchArtistsMode(st);
-  syncBatchFieldMode('artists');
-}
-function addBatchArtistRow() {
-  batchState.artists.rows.push(newBatchArtistRow());
-  renderInspector();
-  $('batchArtistsList').querySelector('.mv-row:last-child input')?.focus();
-}
-function removeBatchArtistRow(idx) {
-  const st = batchState.artists;
-  st.rows.splice(idx, 1);
-  if (!st.rows.length) st.rows.push(newBatchArtistRow());
-  updateBatchArtistsMode(st);
-  renderInspector();
-}
-
-function commitStagedBatchEdits() {
-  flushPendingBatchEdits();
-}
-
-// Single-file input handlers (per-field dirty map + shadow preservation)
-function onSingleTextInput(id, field, value) {
-  if (singleDraftShadow.fileId !== id) {
-    singleDraftShadow = { fileId: id, fields: {} };
-  }
-  singleDraftShadow.fields[field] = value;
-  scheduleSingleEdit(id, field, () => {
-    send({ cmd: 'editSingle', id, field, action: 'set', value });
-  });
-}
-
-function keepYearOnly(id) {
-  flushPendingSingleInputs();
-  send({ cmd: 'editSingle', id, field: 'year', action: 'keepYearOnly' });
 }
 
 function renderSaveFooter(plan) {
@@ -2020,8 +1831,8 @@ function declFiles(n, grammaticalCase) {
 // Actions & Modals
 // ============================================================================
 
-function uiPickFiles() { flushAllPendingEdits(); send({ cmd: 'pickFiles' }); }
-function openFolderModal() { flushAllPendingEdits(); $('chkSubfolders').checked = false; openModal('folderModal'); }
+function uiPickFiles() { send({ cmd: 'pickFiles' }); }
+function openFolderModal() { $('chkSubfolders').checked = false; openModal('folderModal'); }
 function confirmPickFolder() {
   const inc = $('chkSubfolders').checked;
   closeModal('folderModal');
@@ -2051,11 +1862,9 @@ function cancelActiveBusy() {
 function requestRemoveSelected() {
   const ids = selectionIds();
   if (!ids.length) return;
-  flushAllPendingEdits();
   send({ cmd: 'requestRemove', ids });
 }
 function reloadFiles(ids, reapplyEdits) {
-  flushAllPendingEdits();
   send({ cmd: 'reloadFiles', ids, reapplyEdits });
 }
 
@@ -2080,7 +1889,6 @@ function triggerMenuSave() {
 
 function triggerMainSave() {
   const ids = selectionIds();
-  flushAllPendingEdits();
   if (!ids.length) return;
   send({ cmd: 'startSave', ids, fromSummary: false, confirmedFullClear: false });
 }
@@ -2093,7 +1901,6 @@ let applyAfterPreview = null;
 function openAutonumberModal() {
   const ids = selectionIds();
   if (!ids.length) return;
-  flushAllPendingEdits();
   $('autonumScopeHint').textContent = `Выбрано файлов: ${ids.length}. Используется текущий видимый порядок списка`;
   $('anStart').value = '1';
   $('anDigits').value = '1';
@@ -2171,7 +1978,6 @@ function openMetadata(target = null) {
   const ids = selectionIds();
   if (!ids.length || pendingMetadataOpen || hasAnyModalOpen()) return;
   if (target?.fileId != null && !ids.includes(target.fileId)) return;
-  flushAllPendingEdits();
   localNewExtras.clear();
   inlineExtraDrafts.clear();
   pendingMetadataOpen = {ids, target};
@@ -2896,7 +2702,6 @@ function unsavedSave() {
 function openSelectedDiskInspector() {
   const ids = selectionIds();
   if (ids.length !== 1 || $('summaryModal').classList.contains('on')) return;
-  flushAllPendingEdits();
   openDiskInspector(ids[0]);
 }
 function openDiskInspector(id) {
@@ -3085,6 +2890,18 @@ const app = {
     closeModal('autonumModal');
   },
 
+  acceptFormInput([token, field, slot]) {
+    const key = formInputKey(token, field, slot);
+    const remaining = (sentFormInputs.get(key) ?? 0) - 1;
+    if (remaining > 0) sentFormInputs.set(key, remaining);
+    else sentFormInputs.delete(key);
+  },
+
+  formError(message) {
+    focusAddedArtist = null;
+    this.toast(message, 'warn');
+  },
+
   sync(dto, selectionRequest, revision) {
     if (!acceptWorkspaceRevision(revision)) return;
     state = {...dto, selectedIds: state.selectedIds, inspector: state.inspector};
@@ -3181,7 +2998,7 @@ const app = {
   },
 
   flushBeforeClose() {
-    flushAllPendingEdits();
+    flushSummaryInlineEditors();
     send({ cmd: 'closeCheckReady' });
   },
 

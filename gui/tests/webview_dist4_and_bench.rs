@@ -26,7 +26,6 @@ use retag_gui::app::{
 };
 use serde_json::Value;
 use std::collections::HashMap;
-use std::ffi::{CString, c_char, c_void};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -37,7 +36,7 @@ use tao::dpi::LogicalSize;
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::window::WindowBuilder;
-use wry::{DragDropEvent, WebContext, WebView, WebViewBuilder, WebViewExtMacOS};
+use wry::{DragDropEvent, WebContext, WebView, WebViewBuilder};
 
 // ============================================================================
 // macOS Objective-C Helpers: NSAppearance toggle + WKWebView PNG snapshot + RSS
@@ -64,7 +63,7 @@ unsafe extern "C" {
 
 #[path = "support/snapshot.rs"]
 mod snapshot;
-use snapshot::{cls, objc_msgSend, sel, take_snapshot_finished, trigger_webview_png_snapshot};
+use snapshot::{set_window_dark_mode, take_snapshot_finished, trigger_webview_png_snapshot};
 
 fn peak_rss_mib() -> f64 {
     let mut ru: Rusage = unsafe { std::mem::zeroed() };
@@ -73,41 +72,6 @@ fn peak_rss_mib() -> f64 {
     }
     // On macOS, ru_maxrss is in bytes!
     (ru.ru_maxrss as f64) / (1024.0 * 1024.0)
-}
-
-unsafe fn nsstring(s: &str) -> *mut c_void {
-    let c = CString::new(s).unwrap();
-    let f: unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void =
-        unsafe { std::mem::transmute(objc_msgSend as *const c_void) };
-    unsafe { f(cls("NSString"), sel("stringWithUTF8String:"), c.as_ptr()) }
-}
-
-fn set_window_dark_mode(webview: &WebView, dark: bool) {
-    unsafe {
-        let name = if dark {
-            "NSAppearanceNameDarkAqua"
-        } else {
-            "NSAppearanceNameAqua"
-        };
-        let ns_name = nsstring(name);
-        let appearance_named: unsafe extern "C" fn(
-            *mut c_void,
-            *mut c_void,
-            *mut c_void,
-        ) -> *mut c_void = std::mem::transmute(objc_msgSend as *const c_void);
-        let appearance = appearance_named(cls("NSAppearance"), sel("appearanceNamed:"), ns_name);
-        assert!(!appearance.is_null(), "Failed to obtain NSAppearance {name}");
-
-        let set_app: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) =
-            std::mem::transmute(objc_msgSend as *const c_void);
-        let ns_win = webview.ns_window();
-        let ns_win_ptr = (&*ns_win as *const _) as *mut c_void;
-        set_app(ns_win_ptr, sel("setAppearance:"), appearance);
-
-        let wk = webview.webview();
-        let wk_ptr = (&*wk as *const _) as *mut c_void;
-        set_app(wk_ptr, sel("setAppearance:"), appearance);
-    }
 }
 
 // ============================================================================
@@ -713,7 +677,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                                         const a1 = document.getElementById('bf_artist_1');
                                         a1.value = 'Олег';
                                         a1.dispatchEvent(new Event('input'));
-                                        document.getElementById('btnApplyBatch')?.click();
+                                        document.getElementById('btnFinishBatch')?.click();
                                         setTimeout(() => {
                                             const autoBtn = [...document.querySelectorAll('#inspBody button')]
                                                 .find(b => b.textContent.includes('Автонумерация'));
@@ -1197,6 +1161,8 @@ fn run_window_1000_bench(tmp_root: &Path) {
         WaitInit,
         ImportRunning,
         WaitSnapshots,
+        StartBatchInput,
+        BatchInput,
         StartSave1000,
         SaveRunning,
         StartCancelSaveTest,
@@ -1231,6 +1197,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
     let mut save_select_ms: Vec<f64> = Vec::new();
     let mut save_input_ms: Vec<f64> = Vec::new();
     let mut save_scroll_ms: Vec<f64> = Vec::new();
+    let mut batch_input_ms: Vec<f64> = Vec::new();
     let mut action_skips = HashMap::<&str, usize>::new();
     let mut action_timeouts = HashMap::<&str, usize>::new();
     let mut save_done_count: usize = 0;
@@ -1470,7 +1437,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 finish();
                             }})()"#
                         ),
-                        // 1: REAL INPUT (focus #fTitle -> type + input event -> Rust editSingle -> app.updateRow -> visible row title cell + rAF!)
+                        // 1: REAL INPUT (focus #fTitle -> type + input event -> Rust form input -> app.updateRow -> visible row title cell + rAF!)
                         1 => format!(
                             r#"(() => {{
                                 const inp = document.getElementById('fTitle');
@@ -1657,31 +1624,65 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                     proxy.clone(),
                                 );
                             } else {
-                                phase = Phase::StartSave1000;
+                                phase = Phase::StartBatchInput;
                             }
                         }
                     }
 
-                    Phase::StartSave1000 => {
-                        // Select all 1,000 files, batch-edit Album, click Save (1-click, no Summary!)
-                        let ids: Vec<u64> = ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
-                        {
-                            let mut g = ws.lock().unwrap();
-                            g.apply_batch_edit(
-                                &ids,
-                                &retag::workspace::BatchEditRequest {
-                                    album: retag::workspace::BatchFieldAction::Replace(
-                                        "Window Bench 1000".into(),
-                                    ),
-                                    year: retag::workspace::BatchFieldAction::Keep,
-                                    disc: retag::workspace::BatchFieldAction::Keep,
-                                    artists: retag::workspace::BatchFieldAction::Keep,
-                                    front_cover: retag::workspace::BatchFieldAction::Keep,
-                                },
-                            );
+                    Phase::StartBatchInput => {
+                        eval(r#"(async () => {
+                            const report = data => window.ipc.postMessage(JSON.stringify({
+                                cmd:'e2eProbe',tag:'batchInputLatency',data
+                            }));
+                            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+                            const wait = async (test, label) => {
+                                const end = performance.now() + 3000;
+                                while (!test() && performance.now() < end) await frame();
+                                if (!test()) throw Error(label);
+                            };
+                            try {
+                                $('btnSelectAll').click();
+                                await wait(() => !pendingSelection && state.selectedIds.length === 1000
+                                    && $('bf_album'), '1,000-file selection');
+                                const ms = [];
+                                let expected = '';
+                                for (const char of 'Window Bench 1000') {
+                                    const input = $('bf_album');
+                                    input.focus();
+                                    input.setSelectionRange(expected.length, expected.length);
+                                    expected += char;
+                                    const start = performance.now();
+                                    if (!document.execCommand('insertText',false,char)) throw Error('batch album input');
+                                    await wait(() => {
+                                        const field = state.inspector.form.fields.find(f=>f.field==='album');
+                                        const visible = [...document.querySelectorAll('#vspacer .vrow')];
+                                        return field.slots[0].text === expected && $('bf_album').value === expected
+                                            && visible.length > 0 && visible.every(row => row.children[3].textContent === expected);
+                                    }, 'visible album '+expected);
+                                    ms.push(performance.now() - start);
+                                }
+                                report({ms});
+                            } catch (error) {
+                                report({error:String(error)});
+                            }
+                        })()"#.into());
+                        phase = Phase::BatchInput;
+                    }
+
+                    Phase::BatchInput => {
+                        if let Some(probe) = probes.lock().unwrap().remove("batchInputLatency") {
+                            assert!(probe["error"].is_null(), "{probe}");
+                            batch_input_ms = serde_json::from_value(probe["ms"].clone()).expect("batch input durations");
+                            assert_eq!(batch_input_ms.len(), "Window Bench 1000".len());
+                            let workspace = ws.lock().unwrap();
+                            assert!(workspace.entries.iter().all(|entry|
+                                entry.analysis.as_ref().and_then(|a| a.album.as_deref()) == Some("Window Bench 1000")
+                            ), "batch input reaches all of the selected files");
+                            phase = Phase::StartSave1000;
                         }
-                        state.selected_ids = ids;
-                        retag_gui::app::push_sync(&mut state, &eval, None);
+                    }
+
+                    Phase::StartSave1000 => {
                         action_in_flight = None;
                         action_step = 0;
                         save_done_count = 0;
@@ -1866,8 +1867,9 @@ fn run_window_1000_bench(tmp_root: &Path) {
                         let (si_med, si_p95, si_max, si_n) = summarize(&mut save_input_ms);
                         let (sr_med, sr_p95, sr_max, sr_n) = summarize(&mut save_scroll_ms);
 
+                        let (bi_med, bi_p95, bi_max, bi_n) = summarize(&mut batch_input_ms);
                         let overall_max = [
-                            is_max, ii_max, ir_max, ns_max, ni_max, nr_max, ss_max, si_max, sr_max,
+                            is_max, ii_max, ir_max, ns_max, ni_max, nr_max, ss_max, si_max, sr_max, bi_max,
                         ]
                         .into_iter()
                         .fold(0.0_f64, f64::max);
@@ -1888,6 +1890,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                              Import    | select: med={is_med:.1} p95={is_p95:.1} max={is_max:.1} ms ({is_n}n) | input: med={ii_med:.1} p95={ii_p95:.1} max={ii_max:.1} ms ({ii_n}n) | scroll: med={ir_med:.1} p95={ir_p95:.1} max={ir_max:.1} ms ({ir_n}n)\n\
                              Snapshots | select: med={ns_med:.1} p95={ns_p95:.1} max={ns_max:.1} ms ({ns_n}n) | input: med={ni_med:.1} p95={ni_p95:.1} max={ni_max:.1} ms ({ni_n}n) | scroll: med={nr_med:.1} p95={nr_p95:.1} max={nr_max:.1} ms ({nr_n}n)\n\
                              Save      | select: med={ss_med:.1} p95={ss_p95:.1} max={ss_max:.1} ms ({ss_n}n) | input: med={si_med:.1} p95={si_p95:.1} max={si_max:.1} ms ({si_n}n) | scroll: med={sr_med:.1} p95={sr_p95:.1} max={sr_max:.1} ms ({sr_n}n)\n\
+                             Batch     | input: med={bi_med:.1} p95={bi_p95:.1} max={bi_max:.1} ms ({bi_n}n)\n\
                              OVERALL MAX action latency: {overall_max:.1} ms (target <= 200.0 ms)\n\
                              Import/Snapshot cancel:  stopped cleanly at {import_cancelled_count}/{count}\n\
                              Save cancel:             accounted 100% ({count}/{count}) with drafts preserved!",

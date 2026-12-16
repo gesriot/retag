@@ -1,6 +1,7 @@
 //! View-model DTOs and JSON bridge between `retag::workspace::Workspace` and `ui.html`.
 
 use retag::encoding::LegacyEncoding;
+use retag::form::{FormCommand, FormView};
 use retag::model::*;
 use retag::workspace::*;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,7 @@ pub struct InspectorDto {
     pub selected_count: usize,
     pub single: Option<SingleInspectorDto>,
     pub multi: Option<MultiInspectorDto>,
+    pub form: Option<FormView>,
     pub save_plan: SavePlan,
     pub files_with_metadata_issues: usize,
     pub pending_encoding_file_id: Option<u64>,
@@ -53,24 +55,16 @@ pub struct SingleInspectorDto {
     pub readiness: ReadinessKind,
     pub fs_restriction: Option<String>,
     pub externally_modified: bool,
-    pub title: String,
     pub title_from_id3v1: bool,
     pub title_source_line_breaks: bool,
-    pub artists: Vec<String>,
-    pub artist_row_ids: Vec<String>,
-    pub unmatched_artist_row_ids: Vec<String>,
     pub artist_source_line_break_ids: Vec<String>,
     pub artists_from_id3v1: bool,
-    pub album: String,
     pub album_from_id3v1: bool,
     pub album_source_line_breaks: bool,
-    pub year: String,
     pub full_date: Option<String>,
     pub restricted_source_date: Option<String>,
     pub year_from_id3v1: bool,
-    pub track: String,
     pub track_from_id3v1: bool,
-    pub disc: String,
     pub front_cover: Option<FrontCoverDto>,
     pub input_errors: Vec<FieldError>,
     pub decision_count: usize,
@@ -92,21 +86,8 @@ pub struct FrontCoverDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MultiFieldDto<T> {
-    pub mixed: bool,
-    pub common: Option<T>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct MultiInspectorDto {
     pub count: usize,
-    pub album: MultiFieldDto<String>,
-    pub year: MultiFieldDto<String>,
-    pub artists: MultiFieldDto<Vec<String>>,
-    pub artist_targets: Option<Vec<BatchArtistTarget>>,
-    pub locked_artist_rows: HashSet<usize>,
-    pub disc: MultiFieldDto<String>,
     pub front_cover_summary: String,
     pub front_cover_common_url: Option<String>,
 }
@@ -305,16 +286,6 @@ pub fn build_workspace_sync(
     }
 }
 
-fn scalar_editor_value(edit: &FieldEdit<String>, analyzed: Option<&str>) -> String {
-    let shown = analyzed.unwrap_or_default();
-    if let FieldEdit::Set(entered) = edit
-        && retag::encoding::to_nfc(entered) == shown
-    {
-        return entered.clone();
-    }
-    shown.to_owned()
-}
-
 fn preserve_list_input(entry: &FileEntry, analysis: &AnalyzedFile, key: &str, values: &mut [String]) {
     let Some(edit) = entry.edits.list_edits.get(key) else { return };
     for (id, value) in analysis.list_row_ids(key).iter().zip(values) {
@@ -327,6 +298,7 @@ fn preserve_list_input(entry: &FileEntry, analysis: &AnalyzedFile, key: &str, va
 }
 
 pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> InspectorDto {
+    let form = ws.form_view(selected_ids);
     let save_plan = ws.build_save_plan(selected_ids, &HashSet::new());
     let entry_by_id: std::collections::HashMap<u64, &FileEntry> =
         ws.entries.iter().map(|e| (e.id, e)).collect();
@@ -356,6 +328,7 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             selected_count: 0,
             single: None,
             multi: None,
+            form: None,
             save_plan,
             files_with_metadata_issues,
             pending_encoding_file_id: None,
@@ -379,10 +352,6 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             img_url: format!("retagimg://front/{}?r={}&h={}", e.id, rev, &c.sha256[..8.min(c.sha256.len())]),
         });
         let audio = e.audio_info();
-        let mut artists = an.map(|a| a.artists.clone()).unwrap_or_default();
-        if let Some(an) = an {
-            preserve_list_input(e, an, "TPE1", &mut artists);
-        }
         let single = SingleInspectorDto {
             id: e.id,
             file_name: e.file_name.clone(),
@@ -393,24 +362,16 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             readiness: e.readiness(),
             fs_restriction: e.fs_restriction.as_ref().map(|r| r.message_ru()),
             externally_modified: e.externally_modified,
-            title: scalar_editor_value(&e.edits.title, an.and_then(|a| a.title.as_deref())),
             title_from_id3v1: an.map(|a| a.title_from_id3v1).unwrap_or(false),
             title_source_line_breaks: e.scalar_source_has_line_breaks("TIT2"),
-            artists,
-            artist_row_ids: an.map(|a| a.list_row_ids("TPE1").to_vec()).unwrap_or_default(),
-            unmatched_artist_row_ids: an.map(|a| a.unmatched_list_row_ids("TPE1").to_vec()).unwrap_or_default(),
             artist_source_line_break_ids: an.map(|a| a.list_source_line_break_ids("TPE1")).unwrap_or_default(),
             artists_from_id3v1: an.map(|a| a.artists_from_id3v1).unwrap_or(false),
-            album: scalar_editor_value(&e.edits.album, an.and_then(|a| a.album.as_deref())),
             album_from_id3v1: an.map(|a| a.album_from_id3v1).unwrap_or(false),
             album_source_line_breaks: e.scalar_source_has_line_breaks("TALB"),
-            year: an.and_then(|a| a.year_display.clone()).unwrap_or_default(),
             full_date: an.and_then(|a| a.full_date_display.clone()),
             restricted_source_date: an.and_then(|a| a.restricted_source_date.clone()),
             year_from_id3v1: an.map(|a| a.year_from_id3v1).unwrap_or(false),
-            track: an.and_then(|a| a.track_display.clone()).unwrap_or_default(),
             track_from_id3v1: an.map(|a| a.track_from_id3v1).unwrap_or(false),
-            disc: an.and_then(|a| a.disc_display.clone()).unwrap_or_default(),
             front_cover: fc,
             input_errors: an.map(|a| a.input_errors.clone()).unwrap_or_default(),
             decision_count: an.map(|a| a.decisions.len()).unwrap_or(0) + e.reload_mismatches.len(),
@@ -422,6 +383,7 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             selected_count: 1,
             single: Some(single),
             multi: None,
+            form: Some(form),
             save_plan,
             files_with_metadata_issues,
             pending_encoding_file_id: an.filter(|a| a.pending_encodings.iter().any(|item| item.confirmed.is_none()))
@@ -432,47 +394,6 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             restricted_reloadable_ids,
         };
     }
-
-    // Multi-selection summary (common values vs "Разные значения"!)
-    let album = compute_common(valid_entries.iter().map(|e| {
-        e.analysis
-            .as_ref()
-            .and_then(|a| a.album.clone())
-            .unwrap_or_default()
-    }));
-    let year = compute_common(valid_entries.iter().map(|e| {
-        e.analysis
-            .as_ref()
-            .and_then(|a| a.year_display.clone())
-            .unwrap_or_default()
-    }));
-    let artists = compute_common(
-        valid_entries
-            .iter()
-            .map(|e| e.analysis.as_ref().map(|a| a.artists.clone()).unwrap_or_default()),
-    );
-    let artist_targets = if artists.mixed {
-        None
-    } else {
-        valid_entries.iter().map(|entry| {
-            Some(BatchArtistTarget { id: entry.id, token: entry.batch_artist_token()? })
-        }).collect()
-    };
-    let locked_artist_rows = if artists.mixed {
-        HashSet::new()
-    } else {
-        valid_entries.iter().filter_map(|entry| entry.analysis.as_ref()).flat_map(|analysis| {
-            let unmatched = analysis.unmatched_list_row_ids("TPE1");
-            analysis.list_row_ids("TPE1").iter().enumerate()
-                .filter_map(move |(index, id)| unmatched.contains(id).then_some(index))
-        }).collect()
-    };
-    let disc = compute_common(valid_entries.iter().map(|e| {
-        e.analysis
-            .as_ref()
-            .and_then(|a| a.disc_display.clone())
-            .unwrap_or_default()
-    }));
 
     let mut cover_hashes: HashSet<Option<String>> = HashSet::new();
     let mut with_cover = 0usize;
@@ -510,15 +431,10 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
         single: None,
         multi: Some(MultiInspectorDto {
             count: valid_entries.len(),
-            album,
-            year,
-            artists,
-            artist_targets,
-            locked_artist_rows,
-            disc,
             front_cover_summary,
             front_cover_common_url,
         }),
+        form: Some(form),
         save_plan,
         files_with_metadata_issues,
         pending_encoding_file_id: None,
@@ -529,27 +445,6 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
     }
 }
 
-
-fn compute_common<T: PartialEq>(mut iter: impl Iterator<Item = T>) -> MultiFieldDto<T> {
-    let Some(first) = iter.next() else {
-        return MultiFieldDto {
-            mixed: false,
-            common: None,
-        };
-    };
-    for next in iter {
-        if next != first {
-            return MultiFieldDto {
-                mixed: true,
-                common: None,
-            };
-        }
-    }
-    MultiFieldDto {
-        mixed: false,
-        common: Some(first),
-    }
-}
 
 /// Build the shared Summary / Additional Metadata modal DTO for `file_ids` and `excluded_in_summary`.
 pub fn build_summary_modal(
@@ -1016,30 +911,23 @@ pub enum UiCommand {
         value: Option<String>,
         sequence: u64,
     },
-    EditSingle {
+    Form {
+        ids: Vec<u64>,
+        token: String,
+        command: FormCommand,
+    },
+    FormFinish {
+        ids: Vec<u64>,
+        token: String,
+    },
+    KeepYearOnly {
         id: u64,
-        field: String,
-        action: String, // "set" | "clear" | "keepYearOnly"
-        value: Option<String>,
-        values: Option<Vec<String>>,
     },
     PickFrontCover {
         ids: Vec<u64>,
     },
     ClearFrontCover {
         ids: Vec<u64>,
-    },
-    ApplyBatch {
-        ids: Vec<u64>,
-        field: String,
-        action: String, // "keep" | "replace" | "clear"
-        value: Option<String>,
-        values: Option<Vec<String>>,
-    },
-    ApplyBatchArtistRows {
-        targets: Vec<BatchArtistTarget>,
-        changes: Vec<BatchArtistRowChange>,
-        additions: Vec<BatchArtistAddition>,
     },
     PreviewAutonumber {
         ids: Vec<u64>,

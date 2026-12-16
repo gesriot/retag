@@ -560,7 +560,7 @@ window.audit10Review = async ([a,b,c,d,e,f,g,h,i]) => {
   const start = performance.now();
   album.value = 'Draft from ordinary input';
   album.dispatchEvent(new Event('input', { bubbles:true }));
-  await wait(() => state.inspector?.single?.album === 'Draft from ordinary input', 'album input acknowledged');
+  await wait(() => formTextTest('album') === 'Draft from ordinary input', 'album input acknowledged');
   const inputMs = await new Promise(resolve => requestAnimationFrame(() => resolve(performance.now() - start)));
 
   for (const [id, component, firstDate, secondDate] of [
@@ -684,7 +684,7 @@ window.audit11Review = async (ids) => {
   await pick(d);
   if ($('fYear').value !== '202x' || !$('fYear').classList.contains('invalid')) throw new Error('Audit11: invalid draft after switching');
   set('fYear', '2024');
-  await wait(() => state.inspector.single?.year === '2024' && !state.inspector.single.inputErrors.length, 'valid manual year');
+  await wait(() => formTextTest('year') === '2024' && !state.inspector.single.inputErrors.length, 'valid manual year');
   await pick(h);
   await pick(d);
   if ($('fYear').value !== '2024') throw new Error('Audit11: valid draft after switching');
@@ -797,7 +797,7 @@ window.audit12Review = async ids => {
   for (const id of [a,b,c,d,e,f,j]) {
     await pick(id);
     set('fYear', '2024');
-    await wait(() => state.inspector.single?.year === '2024', 'draft year shown');
+    await wait(() => formTextTest('year') === '2024', 'draft year shown');
     if ([e,f].includes(id) && state.inspector.single.fullDate !== '2024-02-29T13:45') {
       throw new Error('Audit12: repaired leap date');
     }
@@ -916,7 +916,7 @@ window.audit13Drafts = async (ids) => {
   for (const id of ids) {
     await pick(id);
     set('fTitle','User');
-    await wait(() => state.inspector.single?.title === 'User', 'retained title draft');
+    await wait(() => formTextTest('title') === 'User', 'retained title draft');
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'e',metaKey:true,bubbles:true,cancelable:true}));
     await wait(() => summaryData?.slashItems.length === 1, 'slash preview');
     const item = summaryData.slashItems[0];
@@ -957,7 +957,7 @@ window.audit13Reload = async (ids) => {
   await wait(() => !state.inspector.anyExternallyModified, 'fresh reload');
   for (const id of ids) {
     await pick(id);
-    await wait(() => state.inspector.single?.title === 'User' && state.inspector.single?.album === 'New Album', 'reapplied title and fresh album');
+    await wait(() => formTextTest('title') === 'User' && formTextTest('album') === 'New Album', 'reapplied title and fresh album');
   }
   probeSelect(ids);
   await wait(() => state.selectedIds.length === 2, 'reloaded group selected');
@@ -1192,7 +1192,7 @@ window.audit15Lyrics = async ([i,j,k,l,m,n]) => {
   for (const id of [i,j,k,l,m]) {
     await pick(id);
     set('fAlbum', 'Changed');
-    await wait(() => state.inspector.single?.album === 'Changed', 'album draft');
+    await wait(() => formTextTest('album') === 'Changed', 'album draft');
   }
   await audit15Inspect(k, text => audit15Good('Язык – eng','Keep',text));
   send({cmd:'select',ids:[i,j,k,l,m]});
@@ -1476,6 +1476,8 @@ enum Phase {
     Audit20FirstSave,
     Audit20Resolved,
     Audit20Reopen,
+    Audit21BatchLoad,
+    Audit21BatchCheck,
     Audit21Load,
     Audit21Drafts,
     Audit21External,
@@ -1508,6 +1510,8 @@ enum Phase {
     Audit24Drafts,
     Audit24External,
     Audit24Check,
+    Audit26Load,
+    Audit26,
     Done,
 }
 
@@ -2138,6 +2142,8 @@ fn main() {
 
     let review_shots = std::env::var_os("RETAG_REVIEW_SHOTS_DIR").map(PathBuf::from);
     let mut review_shot = None::<String>;
+    let form_shots = std::env::var_os("RETAG_FORM_SHOTS_DIR").map(PathBuf::from);
+    let mut form_shot = None::<String>;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(45));
         ctx.assert_no_js_errors();
@@ -2339,6 +2345,28 @@ fn main() {
                     }
                 }
 
+                if ctx.phase == Phase::Audit26
+                    && let Some(dir) = &form_shots
+                {
+                    if let Some(report) = ctx.take_report("formAppearance26") {
+                        let dark = report["dark"].as_bool().expect("requested form theme");
+                        snapshot::set_window_dark_mode(&webview, dark);
+                        eval(format!("window.formAppearance26 = {dark}"));
+                    }
+                    if let Some(report) = ctx.take_report("formShot26") {
+                        let name = report["name"].as_str().expect("form screenshot name");
+                        assert!(matches!(name, "warning-light" | "warning-dark" | "done-light" | "done-dark"));
+                        assert!(form_shot.is_none());
+                        snapshot::trigger_webview_png_snapshot(&webview, dir.join(format!("{name}.png")));
+                        form_shot = Some(name.to_owned());
+                    }
+                    if form_shot.is_some() && snapshot::take_snapshot_finished().expect("form screenshot") {
+                        let name = form_shot.take().expect("form screenshot was requested");
+                        eprintln!("[audit26] screenshot {name}");
+                        eval(format!("window.formShot26 = {name:?}"));
+                    }
+                }
+
                 match ctx.phase {
                     Phase::WaitInit => {
                         if *saw_init.lock().unwrap() && ctx.phase_entered.elapsed() > Duration::from_millis(200) {
@@ -2351,6 +2379,25 @@ fn main() {
                                     window.addEventListener('unhandledrejection', ev => {
                                         window.ipc.postMessage(JSON.stringify({__e2e_jserr: 'rejection: ' + String(ev.reason)}));
                                     });
+                                    window.formFieldTest = field => state.inspector?.form?.fields.find(f=>f.field===field);
+                                    window.formTextTest = field => formFieldTest(field)?.slots[0]?.text;
+                                    window.waitFormTest = async (test, label) => {
+                                        const deadline = performance.now() + 3000;
+                                        while (!test() && performance.now() < deadline) {
+                                            await new Promise(resolve=>requestAnimationFrame(resolve));
+                                        }
+                                        if (!test()) throw Error('Form did not settle: '+label);
+                                    };
+                                    window.settleFormTest = async () => {
+                                        await waitFormTest(() => !pendingFormInputs.size && !sentFormInputs.size, 'input acknowledgement');
+                                        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+                                    };
+                                    window.setFormTest = (id, value) => {
+                                        const input = $(id);
+                                        input.focus();
+                                        input.value = value;
+                                        input.dispatchEvent(new Event('input',{bubbles:true}));
+                                    };
                                     window.probeSelect = ids => {
                                         const rows = Array.from(document.querySelectorAll('.vrow'));
                                         const byId = id => document.querySelector('.vrow[data-id="'+id+'"]');
@@ -2557,13 +2604,13 @@ fn main() {
                             // Task 02 §1.1: "Разные значения" -> "Заменить" -> EMPTY input -> click Save directly!
                             // Albums on ALL 4 files MUST be preserved intact!
                             eval(
-                                r#"(() => {
-                                    setBatchMode('album', 'replace');
-                                    $('bf_album').value = '   ';
-                                    $('bf_album').dispatchEvent(new Event('input'));
-                                    setBatchMode('artists', 'replace');
-                                    $('bf_artist_0').value = '';
-                                    $('bf_artist_0').dispatchEvent(new Event('input'));
+                                r#"(async () => {
+                                    $('bseg_album').children[1].click();
+                                    await waitFormTest(() => formFieldTest('album')?.mode === 'replace', 'album replace');
+                                    setFormTest('bf_album','   ');
+                                    $('bseg_artists').children[1].click();
+                                    await waitFormTest(() => formFieldTest('artists')?.mode === 'replace', 'artists replace');
+                                    setFormTest('bf_artist_0','');
                                     $('btnSave').click();
                                 })()"#
                                     .into(),
@@ -2589,18 +2636,20 @@ fn main() {
 
                             // Now perform valid batch edit: Album="Проверка ё", Artists=["Лена", "Олег", ""], Autonumber 01/4..04/4
                             eval(
-                                r#"(() => {
+                                r#"(async () => {
                                     const alb = $('bf_album');
                                     alb.value = 'Проверка ё';
                                     alb.dispatchEvent(new Event('input'));
                                     const a0 = $('bf_artist_0');
                                     a0.value = 'Лена';
                                     a0.dispatchEvent(new Event('input'));
-                                    addBatchArtistRow();
+                                    $('addBatchArtist').click();
+                                    await waitFormTest(() => $('bf_artist_1'), 'added artist');
                                     const a1 = $('bf_artist_1');
                                     a1.value = 'Олег';
                                     a1.dispatchEvent(new Event('input'));
-                                    addBatchArtistRow(); // extra empty row should NOT erase artists!
+                                    $('addBatchArtist').click();
+                                    await waitFormTest(() => $('bf_artist_2'), 'extra empty artist');
                                     openAutonumberModal();
                                     $('anStart').value = '1';
                                     $('anDigits').value = '2';
@@ -3044,8 +3093,8 @@ fn main() {
                             ctx.step_flag = true;
                             eval(format!(
                                 r#"(() => {{
-                                    send({{cmd:'editSingle',id:{cid1},field:'title',action:'set',value:'ForbiddenRO'}});
-                                    send({{cmd:'openSummary',ids:[{cid1}],forSave:true}});
+                                    setFormTest('fTitle','ForbiddenRO');
+                                    document.dispatchEvent(new KeyboardEvent('keydown', {{key:'s',metaKey:true,bubbles:true,cancelable:true}}));
                                 }})()"#
                             ));
                         }
@@ -3071,9 +3120,11 @@ fn main() {
                             // Full-clear forged token + valid token test on complex_0 (clean P4 with TIT2="ExternalTitle")!
                             let cid0 = ctx.complex_ids[0];
                             eval(format!(
-                                r#"(() => {{
-                                    send({{cmd:'editSingle',id:{cid0},field:'title',action:'clear'}});
-                                    window.ipc.postMessage(JSON.stringify({{cmd:'startSave',ids:[{cid0}],fromSummary:false,confirmedFullClear:true}}));
+                                r#"(async () => {{
+                                    probeSelect([{cid0}]);
+                                    await waitFormTest(() => state.inspector?.single?.id === {cid0}, 'full clear selection');
+                                    setFormTest('fTitle','');
+                                    send({{cmd:'startSave',ids:[{cid0}],fromSummary:false,confirmedFullClear:true}});
                                 }})()"#
                             ));
                             ctx.enter(Phase::WaitForgedFullClearModal);
@@ -3085,10 +3136,9 @@ fn main() {
                             ctx.pending_eval_sent = true;
                             assert!(state.pending_full_clear.is_some(), "Forged confirmedFullClear:true MUST be rejected!");
                             let tok = state.pending_full_clear.as_ref().unwrap().token.clone();
-                            let cid0 = ctx.complex_ids[0];
                             eval(format!(
                                 r#"(() => {{
-                                    send({{cmd:'editSingle',id:{cid0},field:'title',action:'set',value:'Keep'}});
+                                    setFormTest('fTitle','Keep');
                                     send({{cmd:'confirmFullClearSave',token:'{tok}'}});
                                 }})()"#
                             ));
@@ -3105,8 +3155,9 @@ fn main() {
                             assert!(fs::read(&p0).unwrap().starts_with(b"ID3"));
                             eval(format!(
                                 r#"(() => {{
-                                    send({{cmd:'editSingle',id:{cid0},field:'title',action:'clear'}});
-                                    send({{cmd:'startSave',ids:[{cid0}],fromSummary:false,confirmedFullClear:false}});
+                                    handleGlobalEscape();
+                                    setFormTest('fTitle','');
+                                    document.dispatchEvent(new KeyboardEvent('keydown', {{key:'s',metaKey:true,bubbles:true,cancelable:true}}));
                                 }})()"#
                             ));
                             ctx.enter(Phase::WaitValidFullClearModal);
@@ -3646,7 +3697,7 @@ fn main() {
                                     handleSelectAllShortcut();
                                     const s0 = alb.selectionStart;
                                     const s1 = alb.selectionEnd;
-                                    commitStagedBatchEdits();
+                                    void settleFormTest().then(() => $('btnFinishBatch').click());
                                     return { s0, s1, valLen: alb.value.length };
                                 })()"#,
                             ));
@@ -4289,7 +4340,7 @@ fn main() {
                                 let ids: Vec<_> = ws.entries.iter().map(|e| e.id).collect();
                                 eval(format!("probeSelect({ids:?})"));
                             } else if state.selected_ids.len() == 4 {
-                                eval(send_report_js("audit04ApplyLabel", "({text:$('btnApplyBatch').textContent, note:document.body.innerText.includes('для 4 файлов')})"));
+                                eval(send_report_js("audit04ApplyLabel", "({text:$('btnFinishBatch').textContent, note:document.body.innerText.includes('для 4 файлов')})"));
                                 eval(format!(r#"
                                     $('bf_album').value = 'Album';
                                     $('bf_album').dispatchEvent(new Event('input'));
@@ -4312,7 +4363,7 @@ fn main() {
                             assert_eq!(rep["ready"], 3);
                             assert_eq!(rep["blocked"], 1);
                             let label = ctx.take_report("audit04ApplyLabel").unwrap();
-                            assert_eq!(label["text"], "Применить правки к 4 файлам");
+                            assert_eq!(label["text"], "Готово");
                             assert_eq!(label["note"], true);
                             eval("$('sumFoot').querySelector('.primary').click()".into());
                             ctx.enter(Phase::Audit04BatchSaved);
@@ -5661,7 +5712,7 @@ fn main() {
                                     throw new Error('Audit11: skipped draft changed');
                                 }
                                 set('fYear', '2024');
-                                await wait(() => state.inspector.single.year === '2024' && !state.inspector.single.inputErrors.length, 'G corrected');
+                                await wait(() => formTextTest('year') === '2024' && !state.inspector.single.inputErrors.length, 'G corrected');
                                 probeSelect(ids);
                                 await wait(() => state.selectedIds.length === 8, 'selected for second save');
                                 await open(8);
@@ -5843,9 +5894,9 @@ fn main() {
                                 for (const id of ids) {{
                                     await pick(id);
                                     set('fYear', '2024');
-                                    await wait(() => state.inspector.single?.year === '2024', 'new year shown');
+                                    await wait(() => formTextTest('year') === '2024', 'new year shown');
                                     set('fYear', '2020');
-                                    await wait(() => state.inspector.single?.year === '2020', 'original year shown');
+                                    await wait(() => formTextTest('year') === '2020', 'original year shown');
                                 }}
                                 probeSelect(ids);
                                 await wait(() => state.selectedIds.length === 3, 'return group selected');
@@ -5937,7 +5988,7 @@ fn main() {
                               const {{pick,set,wait}} = auditReviewHelpers('Audit13 drop');
                               await pick({});
                               set('fTitle','Сохранённый черновик');
-                              await wait(() => state.inspector.single?.title === 'Сохранённый черновик','ordinary input after import');
+                              await wait(() => formTextTest('title') === 'Сохранённый черновик','ordinary input after import');
                               send({{cmd:'dropPaths',paths:[{}]}});
                             }})()"#, ws.entries[0].id, serde_json::json!(ctx.temp_root.join("Second"))));
                             ctx.enter(Phase::Audit13DropCancel);
@@ -6628,21 +6679,15 @@ fn main() {
                             }
                             ctx.pending_eval_sent = true;
                         }
-                        if let Some(r) = ctx.take_report("reopened20") {
-                            let checks = r["checks"].as_array().unwrap();
-                            for t in checks { eprintln!("[audit21] {t}"); }
-                            let failed = checks.iter().filter(|t| t["ok"] != true).count();
-                            eprintln!("[audit21] {} checks, {failed} failed", checks.len());
-                            assert_eq!(checks.len(), 16);
-                            assert_eq!(failed, 0, "Audit 21 batch form emitted unintended operations");
+                        if ctx.take_report("reopened20").is_some() {
                             assert!(ws.entries.iter().all(|entry| !entry.has_unsaved_changes()));
                             eprintln!("[e2e] Task 20: key discard, row locks, stale answer, delayed input, exact frames and reimport");
                             drop(ws);
                             state.ws.lock().unwrap().remove_entries(&ctx.audit20_ids);
-                            ctx.audit21_cases = audit21::prepare(&ctx.temp_root.join("audit21"));
+                            ctx.audit21_cases = audit21::prepare(&ctx.temp_root.join("batch21"));
                             let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
                             let _ = proxy.send_event(UserEvent::NativeDrop { paths, position:None });
-                            ctx.enter(Phase::Audit21Load);
+                            ctx.enter(Phase::Audit21BatchLoad);
                         }
                     }
                     Phase::Audit20Drafts => {
@@ -6683,6 +6728,39 @@ fn main() {
                             let paths = ctx.audit20_cases.iter().map(|c| c.path.clone()).collect();
                             let _ = proxy.send_event(UserEvent::NativeDrop { paths, position:None });
                             ctx.enter(Phase::Audit20Reopen);
+                        }
+                    }
+                    Phase::Audit21BatchLoad => {
+                        let ws = state.ws.lock().unwrap();
+                        if ws.entries.len() == ctx.audit21_cases.len() && ws.entries.iter().all(|e| e.snapshot.is_some()) {
+                            ctx.audit21_ids = ctx.audit21_cases.iter().map(|case| ws.entries.iter()
+                                .find(|e| e.path == case.path).expect("batch fixture was imported").id).collect();
+                            eval(format!("void checkBatch21({:?}).then(checks => h20.report('batch21', {{checks}}))",ctx.audit21_ids));
+                            ctx.enter(Phase::Audit21BatchCheck);
+                        }
+                    }
+                    Phase::Audit21BatchCheck => {
+                        if let Some(report) = ctx.take_report("batch21") {
+                            let checks = report["checks"].as_array().expect("batch form check results");
+                            for check in checks { eprintln!("[audit21] {check}"); }
+                            let failed = checks.iter().filter(|check| check["ok"] != true).count();
+                            assert_eq!(checks.len(), 16);
+                            assert_eq!(failed, 0, "Audit 21 batch form emitted unintended operations");
+                            assert!(state.ws.lock().unwrap().unsaved_ids_in(None).is_empty());
+                            for (index, case) in ctx.audit21_cases.iter().enumerate() {
+                                if [8,9].contains(&index) {
+                                    let frames = read_raw_v24_frames(&case.path);
+                                    assert!(frames.iter().any(|(key,_,value)| key == "TALB" && *value == text_utf8("Edited")));
+                                    assert!(frames.iter().any(|(key,_,value)| key == "TPE1" && *value == text_utf8("Alpha\0Beta\0New")));
+                                } else {
+                                    case.assert_intact();
+                                }
+                            }
+                            state.ws.lock().unwrap().remove_entries(&ctx.audit21_ids);
+                            ctx.audit21_cases = audit21::prepare(&ctx.temp_root.join("audit21"));
+                            let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
+                            let _ = proxy.send_event(UserEvent::NativeDrop { paths, position:None });
+                            ctx.enter(Phase::Audit21Load);
                         }
                     }
                     Phase::Audit21Load | Phase::Audit21Reopen => {
@@ -6983,7 +7061,49 @@ fn main() {
                             eprintln!("[audit24] failures={}, drafts={drafts:?}",ctx.failures24);
                             assert_eq!(ctx.failures24,0,"Check [ui24], [save24], [disk24] and [risk24]");
                             assert_eq!(drafts,ctx.audit21_ids[6..8]);
+                            state.ws.lock().unwrap().remove_entries(&ctx.audit21_ids);
+                            let dir = ctx.temp_root.join("audit26");
+                            fs::create_dir(&dir).expect("Audit26 directory");
+                            ctx.audit21_cases = ["A","B","C","D","E","F"].into_iter().enumerate().map(|(i, name)| {
+                                let frame = |id, text| make_v24_frame(id, [0,0], &text_utf8(text));
+                                let mut frames = vec![frame("TIT2", name), frame("TALB", "Album"),
+                                    frame("TPOS", if i == 1 { "2" } else { "1" }), frame("TPE1", "Alpha")];
+                                if i == 4 {
+                                    frames.push(frame("TPE1", "Beta"));
+                                }
+                                StructureCase::write(dir.join(format!("{name}-Form.mp3")), [make_v24_tag(&frames), sample_mp3_audio()].concat())
+                            }).collect();
+                            let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
+                            let _ = proxy.send_event(UserEvent::NativeDrop { paths, position: None });
+                            ctx.enter(Phase::Audit26Load);
+                        }
+                    }
+                    Phase::Audit26Load => {
+                        let ws = state.ws.lock().unwrap();
+                        if ws.entries.len() == ctx.audit21_cases.len() && ws.entries.iter().all(|e| e.snapshot.is_some()) {
+                            ctx.audit21_ids = ctx.audit21_cases.iter().map(|case| ws.entries.iter()
+                                .find(|e| e.path == case.path).expect("Audit26 fixture was imported").id).collect();
+                            eval(include_str!("support/audit26.js").into());
+                            eval(format!("window.captureForm26 = {}", form_shots.is_some()));
+                            eval(format!("void audit26({:?})", ctx.audit21_ids));
+                            ctx.enter(Phase::Audit26);
+                        }
+                    }
+                    Phase::Audit26 => {
+                        if let Some(report) = ctx.take_report("audit26") {
+                            assert_eq!(report["checks"], 5);
+                            for case in &ctx.audit21_cases { case.assert_intact(); }
+                            let ws = state.ws.lock().unwrap();
+                            for (index, draft) in [(0,"Only A"),(2,"New"),(3,"New")] {
+                                let id = ctx.audit21_ids[index];
+                                assert_eq!(ws.entry(id).expect("Audit26 fixture").edits.album, FieldEdit::Set(draft.into()));
+                            }
+                            assert_eq!(ws.unsaved_ids_in(None), [ctx.audit21_ids[0], ctx.audit21_ids[2], ctx.audit21_ids[3]]);
+                            let e_artist_frames = read_raw_v24_frames(&ctx.audit21_cases[4].path).into_iter()
+                                .filter(|(id,_,_)| id == "TPE1").count();
+                            assert_eq!(e_artist_frames,2);
                             let _ = fs::remove_dir_all(&ctx.temp_root);
+                            eprintln!("[audit26] 5 checks passed; all six physical copies retained bytes, inode and mtime");
                             ctx.enter(Phase::Done);
                             eprintln!("[e2e] ALL AUTONOMOUS REAL WKWEBVIEW CHECKS PASSED!");
                             *control_flow = ControlFlow::Exit;

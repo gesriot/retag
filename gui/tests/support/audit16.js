@@ -41,8 +41,9 @@ async function langs16(ids, reopened) {
   send({cmd:'select',ids:ids.slice(0,8)});
   await wait(() => state.selectedIds.length === 8 && $('bf_album'), 'group edit');
   set('bf_album','Changed');
-  $('btnApplyBatch').click();
-  await wait(() => $('btnApplyBatch')?.disabled, 'applied album');
+  await settleFormTest();
+  $('btnFinishBatch').click();
+  await wait(() => $('btnFinishBatch')?.disabled, 'applied album');
   await open(8);
   if (!ids.slice(5,8).every(ready) || ids.slice(0,5).some(ready) || summaryData.unsupportedItems.length !== 5) throw Error('first save scope');
   save();

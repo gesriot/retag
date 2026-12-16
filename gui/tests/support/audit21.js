@@ -1,10 +1,18 @@
 const h21 = auditReviewHelpers('Audit21');
 const batchInputs21 = () => inputs20($('batchArtistsList'));
-const add21 = () => button20($('inspBody'),'+ Значение').click();
-const dropLast21 = () => batchInputs21().at(-1).parentElement.querySelector('button').click();
+async function add21() {
+  const before = batchInputs21().length;
+  $('addBatchArtist').click();
+  await waitFormTest(() => batchInputs21().length === before + 1, 'artist row added');
+}
+async function dropLast21() {
+  const before = batchInputs21().length;
+  batchInputs21().at(-1).parentElement.querySelector('button').click();
+  await waitFormTest(() => batchInputs21().length === before - 1, 'artist row removed');
+}
 const checkKeep21 = () => {
   if ($('bseg_artists').querySelector('.active')?.textContent !== 'Не менять' ||
-      !$('btnApplyBatch').disabled || $('bwarn_artists').style.display !== 'none') {
+      !$('btnFinishBatch').disabled || $('bwarn_artists').style.display !== 'none') {
     throw Error('Temporary rows staged a list replacement');
   }
 };
@@ -22,11 +30,11 @@ async function roundTrip21(id,inputId,field,interim,original,debounced=true) {
   const input = () => $(inputId);
   if (input().value !== original) throw Error('Unexpected starting value ' + inputId);
   type17(input(),interim);
-  if (debounced) await h21.wait(() => state.inspector?.single?.[field] === interim,'intermediate ' + field);
+  if (debounced) await h21.wait(() => formTextTest(field) === interim,'intermediate ' + field);
   type17(input(),original);
   if (debounced) input().dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true}));
   input().blur();
-  if (debounced) await h21.wait(() => state.inspector?.single?.[field] === original,'restored ' + field);
+  if (debounced) await h21.wait(() => formTextTest(field) === original,'restored ' + field);
 }
 
 async function edit21(ids) {
@@ -35,19 +43,20 @@ async function edit21(ids) {
   await h21.wait(() => !state.inspector.anyExternallyModified,'reload duplicate artists');
   for (const start of [0,2,4,6]) {
     await select17(ids.slice(start,start+2));
-    add21();
+    await add21();
     const temporary = batchInputs21().at(-1);
     if (document.activeElement !== temporary) throw Error('New artist input did not receive focus');
     renderInspector();
     if (document.activeElement !== batchInputs21().at(-1)) throw Error('Redraw lost focus');
     if (start === 0) {
       type17(batchInputs21().at(-1),'Temporary');
-      add21();
+      await add21();
       type17(batchInputs21().at(-2),'');
+      await settleFormTest();
       checkKeep21();
-      dropLast21();
+      await dropLast21();
     }
-    dropLast21();
+    await dropLast21();
     checkKeep21();
     if (start === 0) {
       $('menuBtn').click();
@@ -67,7 +76,7 @@ async function edit21(ids) {
     await finish17();
   }
   await select17(ids.slice(8,10));
-  add21();
+  await add21();
   type17(batchInputs21().at(-1),'New');
   await select17([ids[10]]);
   await roundTrip21(ids[10],'fTitle','title','One / Twox','One / Two');
@@ -79,7 +88,7 @@ async function edit21(ids) {
   if (state.unsavedCount !== 4) throw Error('False draft after returning the year');
   await h21.pick(ids[16]);
   type17($('fArtist_0'),'Leftx');
-  await h21.wait(() => state.inspector.single.artists[0] === 'Leftx','sent row edit');
+  await h21.wait(() => formTextTest('artists') === 'Leftx','sent row edit');
   type17($('fArtist_0'),'Left');
   await h21.pick(ids[17]);
   type17($('fTitle'),'Changed');
@@ -123,7 +132,7 @@ async function resolve21(ids) {
 async function reopened21(ids) {
   for (const [i,expected] of [[2,'Тест|Old'],[4,'Beta'],[6,'Old|Extra|Old|Draft-G'],[7,'Old|Extra|Old|Draft-H'],[8,'Alpha|Beta|New']]) {
     await h21.pick(ids[i]);
-    if (state.inspector.single.artists.join('|') !== expected || state.inspector.single.decisionCount) throw Error('Reimported list ' + i);
+    if (formFieldTest('artists').slots.map(slot=>slot.text).join('|') !== expected || state.inspector.single.decisionCount) throw Error('Reimported list ' + i);
   }
   await h21.pick(ids[18]);
   if ($('fTitle').value !== 'One / Two' || $('fAlbum').value !== 'Changed') throw Error('Reimported title and album');

@@ -12,21 +12,23 @@ async function list18(ids,i) {
   box.closest('details').open=true;
   return box;
 }
-function undo18(box) {
+async function undo18(box) {
   const add = [...box.parentElement.querySelectorAll('button')].find(b=>b.textContent==='+ Значение');
   const id=box.id;
   const count=box.querySelectorAll('input').length;
   add.click();
+  await waitFormTest(() => $(id).querySelectorAll('input').length === count+1, 'added row');
   const buttons=$(id).querySelectorAll('.mv-row button');
   if ($(id).querySelectorAll('input').length!==count+1) throw Error('add');
   buttons[buttons.length-1].click();
+  await waitFormTest(() => $(id).querySelectorAll('input').length === count, 'removed row');
   if ($(id).querySelectorAll('input').length!==count) throw Error('undo');
 }
 async function lists18(ids) {
   for (let i=0;i<4;i++) {
     const box=await list18(ids,i);
-    undo18(box);
-    undo18($(box.id));
+    await undo18(box);
+    await undo18($(box.id));
     if(summaryData)await finish17();
   }
   h18.report('noop18',{});

@@ -84,15 +84,17 @@ async function first20(ids) {
       issue = issue20(id,issueId);
       if (!issue?.decision.reason.includes('Revised') || h20.ready(id)) throw Error('Stale discard changed the draft');
     }
+    let lateInput;
     if (i === 4) {
       const box = box20(id,key);
       box.closest('details').open = true;
       box.closest('details').parentElement.closest('details').open = true;
       button20(box,'+ Значение').click();
-      type17(inputs20(box20(id,key)).at(-1),'Delayed');
+      lateInput = inputs20(box20(id,key)).at(-1);
+      type17(lateInput,'Delayed');
     }
     button20(banner20(issue),i === 3 ? 'Применить правку' : 'Отбросить правку').click();
-    if (i === 4) flushListInputs();
+    lateInput?.dispatchEvent(new Event('change',{bubbles:true}));
     await h20.wait(() => !issue20(id,issueId),'field decision ' + i);
     if (i !== 3 && !summaryData.savePlan.unchangedIds.includes(id)) throw Error('Discarded file should be unchanged ' + i);
     if (summaryData.pictureIssues.some(row => row.fileId === id)) throw Error('Extra question after field decision ' + i);
@@ -180,5 +182,5 @@ async function reopened20(ids) {
     if (summaryData?.pictureIssues.length) throw Error('Reimported decision ' + i);
     if (summaryData) await finish17();
   }
-  h20.report('reopened20',{ checks:await checkBatch21(ids) });
+  h20.report('reopened20',{});
 }

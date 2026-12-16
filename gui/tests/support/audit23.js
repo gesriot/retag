@@ -31,8 +31,8 @@ async function extra23(id, i) {
     input.focus();
     input.select();
     if (!document.execCommand('delete') || input.value!=='') throw Error('Delete '+name);
+    input.dispatchEvent(new Event('change',{bubbles:true}));
     input.blur();
-    flushListInputs();
   } else if (i!==18) {
     control17(box.closest('.extra-row-card')||box.parentElement,'Очистить').click();
   }
@@ -44,12 +44,12 @@ async function probe23(ids) {
   for (let i=0; i<8; i++) {
     await h23.pick(ids[i]);
     replace23($([1,3,7].includes(i)?'fAlbum':'fTitle'), i===6?' Cafe\u0301 ':'New');
-    flushAllPendingEdits();
   }
   await select17(ids.slice(8,10));
   replace23($('bf_album'),'New');
-  if ($('btnApplyBatch').disabled) throw Error('No batch change');
-  $('btnApplyBatch').click();
+  await settleFormTest();
+  if ($('btnFinishBatch').disabled) throw Error('No batch change');
+  $('btnFinishBatch').click();
   for (let i=10; i<19; i++) await extra23(ids[i],i);
   await select17(ids);
   const checks=ids.map((id,i)=>{

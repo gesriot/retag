@@ -9,9 +9,10 @@ async function back24(row) {
   const old = batchInputs21()[row].value;
   await input22(batchInputs21()[row]);
   await erase22(batchInputs21()[row]);
+  await settleFormTest();
   if (batchInputs21()[row].value !== old) throw Error('Did not actually restore the displayed value');
   return $('bseg_artists').querySelector('.active')?.textContent === 'Не менять'
-    && $('btnApplyBatch').disabled && $('bwarn_artists').style.display === 'none';
+    && $('btnFinishBatch').disabled && $('bwarn_artists').style.display === 'none';
 }
 
 async function probe24(ids) {
@@ -22,14 +23,13 @@ async function probe24(ids) {
       for (const j of [0,1]) {
         await pick24([ids[i+j]]);
         replace23($('fArtist_'+j),'New');
-        flushAllPendingEdits();
       }
       continue;
     }
     await pick24(ids.slice(i,i+2));
     if (i===4 || i===6 || i===16) {
-      add21();
-      if (i===16) dropLast21();
+      await add21();
+      if (i===16) await dropLast21();
       else type17(batchInputs21().at(-1), i===4?' New ':'New');
     } else if (i===12) {
       batchInputs21()[0].parentElement.querySelector('button').click();
@@ -40,11 +40,12 @@ async function probe24(ids) {
     } else {
       replace23(batchInputs21()[i===0?0:i===14?2:1],'New');
     }
-    if ([16,20,22].includes(i)) flushAllPendingEdits();
-    else {
-      if ($('btnApplyBatch').disabled) throw Error('Genuine edit ignored '+i);
-      if (i===0) selectRows(ids.slice(2,4)); // Commit the edited rows to the old pair during selection.
-      else $('btnApplyBatch').click();
+    if (i===0) selectRows(ids.slice(2,4)); // The pending row must reach the old pair.
+    else if (![16,20,22].includes(i)) {
+      await settleFormTest();
+      if ($('btnFinishBatch').disabled) throw Error('Genuine edit ignored '+i);
+      $('btnFinishBatch').click();
+      await waitFormTest(() => $('btnFinishBatch').disabled, 'finished batch '+i);
     }
   }
   $('btnSelectAll').click();
@@ -90,15 +91,17 @@ async function scope24(ids) {
     type17(batchInputs21()[2],original+'1');
     renderInspector();
     type17(batchInputs21()[2],original);
-    if ($('btnApplyBatch').disabled || batchInputs21()[0].value!==first+'1') {
+    await settleFormTest();
+    if ($('btnFinishBatch').disabled || batchInputs21()[0].value!==first+'1') {
       throw Error('Returning one row removed the other edit');
     }
-    add21();
+    await add21();
     type17(batchInputs21().at(-1),'Temporary');
     type17(batchInputs21()[0],first);
-    if ($('btnApplyBatch').disabled) throw Error('Returning an original row removed an addition');
-    dropLast21();
-    if (!$('btnApplyBatch').disabled) throw Error('Returning both edits left the form dirty');
+    await settleFormTest();
+    if ($('btnFinishBatch').disabled) throw Error('Returning an original row removed an addition');
+    await dropLast21();
+    if (!$('btnFinishBatch').disabled) throw Error('Returning both edits left the form dirty');
     selectRows(b);
     if (wait) await h24.wait(()=>selection(b),'B selected before save');
     key18('s');
@@ -108,12 +111,13 @@ async function scope24(ids) {
     await h24.wait(()=>!summaryData,'save closed');
 
     await pick24(a);
-    add21();
+    await add21();
     type17(batchInputs21().at(-1),'Temporary');
     type17(batchInputs21()[2],original+'1');
-    dropLast21();
+    await dropLast21();
     type17(batchInputs21()[2],original);
-    if (!$('btnApplyBatch').disabled) throw Error('Removing an addition first left the form dirty');
+    await settleFormTest();
+    if (!$('btnFinishBatch').disabled) throw Error('Removing an addition first left the form dirty');
     selectRows(b);
     if (wait) await h24.wait(()=>selection(b),'intermediate selection');
     selectRows(c);
@@ -133,8 +137,9 @@ async function fields24(ids) {
     if (input().value!==old) throw Error('Unexpected value '+field+' '+input().value);
     await input22(input());
     await erase22(input());
+    await settleFormTest();
     if (input().value!==old) throw Error('Value not restored '+field);
-    const keep=$('bseg_'+field).querySelector('.active')?.textContent==='Не менять' && $('btnApplyBatch').disabled;
+    const keep=$('bseg_'+field).querySelector('.active')?.textContent==='Не менять' && $('btnFinishBatch').disabled;
     key18('e');
     await h24.wait(()=>summaryData?.files[0]?.id===ids[i],'plan '+field);
     const plan=summaryData.savePlan, blocked=plan.notReadyIds.length, stable=plan.unchangedIds.length;

@@ -2,6 +2,7 @@
 //! and non-blocking off-mutex workers (import, snapshots, unified save, reload, inspector).
 
 use crate::ipc::*;
+use retag::form::{FormCommand, FormError};
 use retag::fs_macos::{
     FileSnapshot, FsRestriction, compute_file_snapshot, has_mp3_extension,
     lstat_no_materialize, open_readonly_guarded,
@@ -704,6 +705,12 @@ pub fn push_sync(
         if let Ok(json) = serde_json::to_string(&s_dto) {
             eval(format!("app.updateSummary({json})"));
         }
+    }
+}
+
+fn show_form_error(error: FormError, eval: &dyn Fn(String)) {
+    if let Ok(message) = serde_json::to_string(&error.to_string()) {
+        eval(format!("app.formError({message})"));
     }
 }
 
@@ -1487,118 +1494,62 @@ pub fn handle_ipc(
             eval(format!("acceptListEdit({sequence})"));
             push_sync(state, eval, #[cfg(target_os = "macos")] menus);
         }
-        UiCommand::EditSingle {
-            id,
-            field,
-            action,
-            value,
-            values,
-        } => {
-            state.invalidate_full_clear();
+        UiCommand::Form { ids, token, command } => {
+            let input = match &command {
+                FormCommand::Input { field, slot, .. } => {
+                    serde_json::to_string(&(&token, field, slot)).ok()
+                }
+                _ => None,
+            };
+            let result = if ids == state.selected_ids {
+                state.ws.lock().unwrap().form_command(&ids, &token, command)
+            } else {
+                Err(FormError::StaleToken)
+            };
+            if let Some(input) = input {
+                eval(format!("app.acceptFormInput({input})"));
+            }
+            match result {
+                Ok(_) => {
+                    state.invalidate_full_clear();
+                    if let [id] = ids.as_slice()
+                        && !state.summary_open
+                    {
+                        push_single_row_sync(state, *id, eval, #[cfg(target_os = "macos")] menus);
+                    } else {
+                        push_sync(state, eval, #[cfg(target_os = "macos")] menus);
+                    }
+                }
+                Err(error) => {
+                    show_form_error(error, eval);
+                    push_selection_sync(state, eval, #[cfg(target_os = "macos")] menus);
+                }
+            }
+        }
+
+        UiCommand::FormFinish { ids, token } => {
+            let result = if ids == state.selected_ids {
+                state.ws.lock().unwrap().form_finish(&ids, &token)
+            } else {
+                Err(FormError::StaleToken)
+            };
+            if let Err(error) = result {
+                show_form_error(error, eval);
+            }
+            push_selection_sync(state, eval, #[cfg(target_os = "macos")] menus);
+        }
+
+        UiCommand::KeepYearOnly { id } => {
             let mut ws = state.ws.lock().unwrap();
             if ws.is_saving(id) {
                 drop(ws);
-                eval("app.toast('Файл сейчас записывается – редактирование временно недоступно', 'warn')".into());
+                show_form_error(FormError::Saving, eval);
                 return;
             }
-            let valid = matches!(
-                (field.as_str(), action.as_str()),
-                ("title" | "artists" | "album" | "year" | "track" | "disc", "set" | "clear")
-                    | ("year", "keepYearOnly")
-            );
-            if !valid {
-                drop(ws);
-                eval("app.toast('Недопустимая команда редактирования поля', 'err')".into());
-                return;
-            }
-            ws.edit_single_field(id, |ed| match (field.as_str(), action.as_str()) {
-                ("title", "set") => {
-                    let v = value.unwrap_or_default();
-                    ed.title = if v.is_empty() {
-                        FieldEdit::Clear
-                    } else {
-                        FieldEdit::Set(v)
-                    };
-                }
-                ("title", "clear") => ed.title = FieldEdit::Clear,
-                ("artists", "set") => {
-                    let list = values.unwrap_or_default();
-                    if list.iter().all(|s| s.trim().is_empty()) {
-                        ed.artists = FieldEdit::Clear;
-                    } else {
-                        ed.artists = FieldEdit::Set(list);
-                    }
-                }
-                ("artists", "clear") => {
-                    ed.list_edits.remove("TPE1");
-                    ed.artists = FieldEdit::Clear;
-                }
-                ("album", "set") => {
-                    let v = value.unwrap_or_default();
-                    ed.album = if v.is_empty() {
-                        FieldEdit::Clear
-                    } else {
-                        FieldEdit::Set(v)
-                    };
-                }
-                ("album", "clear") => ed.album = FieldEdit::Clear,
-                ("year", "set") => {
-                    let v = value.unwrap_or_default();
-                    ed.year_keep_only = false;
-                    ed.year = if v.trim().is_empty() {
-                        FieldEdit::Clear
-                    } else {
-                        FieldEdit::Set(v)
-                    };
-                }
-                ("year", "clear") => {
-                    ed.year = FieldEdit::Clear;
-                    ed.year_keep_only = false;
-                }
-                ("year", "keepYearOnly") => {
-                    ed.year_keep_only = true;
-                }
-                ("track", "set") => {
-                    ed.auto_track = None;
-                    let v = value.unwrap_or_default();
-                    ed.track = if v.trim().is_empty() {
-                        FieldEdit::Clear
-                    } else {
-                        FieldEdit::Set(v)
-                    };
-                }
-                ("track", "clear") => {
-                    ed.auto_track = None;
-                    ed.track = FieldEdit::Clear;
-                }
-                ("disc", "set") => {
-                    let v = value.unwrap_or_default();
-                    ed.disc = if v.trim().is_empty() {
-                        FieldEdit::Clear
-                    } else {
-                        FieldEdit::Set(v)
-                    };
-                }
-                ("disc", "clear") => ed.disc = FieldEdit::Clear,
-                _ => {}
-            });
+            ws.edit_single_field(id, |ed| ed.year_keep_only = true);
             drop(ws);
-            if state.summary_open {
-                push_sync(
-                    state,
-                    eval,
-                    #[cfg(target_os = "macos")]
-                    menus,
-                );
-            } else {
-                push_single_row_sync(
-                    state,
-                    id,
-                    eval,
-                    #[cfg(target_os = "macos")]
-                    menus,
-                );
-            }
+            state.invalidate_full_clear();
+            push_single_row_sync(state, id, eval, #[cfg(target_os = "macos")] menus);
         }
 
         UiCommand::PickFrontCover { ids } => {
@@ -1663,90 +1614,6 @@ pub fn handle_ipc(
                 #[cfg(target_os = "macos")]
                 menus,
             );
-        }
-
-        UiCommand::ApplyBatch {
-            ids,
-            field,
-            action,
-            value,
-            values,
-        } => {
-            state.invalidate_full_clear();
-            let mut req = BatchEditRequest::default();
-            match (field.as_str(), action.as_str()) {
-                ("album", "replace") => {
-                    let v = value.unwrap_or_default();
-                    if v.trim().is_empty() {
-                        eval("app.toast('Поле «Альбом» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите текст или выберите «Очистить»', 'warn')".into());
-                        return;
-                    }
-                    req.album = BatchFieldAction::Replace(v);
-                }
-                ("album", "clear") => req.album = BatchFieldAction::Clear,
-                ("year", "replace") => {
-                    let v = value.unwrap_or_default();
-                    if v.trim().is_empty() {
-                        eval("app.toast('Поле «Год» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите год или выберите «Очистить»', 'warn')".into());
-                        return;
-                    }
-                    req.year = BatchFieldAction::Replace(v);
-                }
-                ("year", "clear") => req.year = BatchFieldAction::Clear,
-                ("artists", "replace") => {
-                    let list = values.unwrap_or_default();
-                    if list.iter().all(|s| s.trim().is_empty()) {
-                        eval("app.toast('Поле «Исполнитель» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите значение или выберите «Очистить»', 'warn')".into());
-                        return;
-                    }
-                    req.artists = BatchFieldAction::Replace(list);
-                }
-                ("artists", "clear") => req.artists = BatchFieldAction::Clear,
-                ("disc", "replace") => {
-                    let v = value.unwrap_or_default();
-                    if v.trim().is_empty() {
-                        eval("app.toast('Поле «Номер диска» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите значение или выберите «Очистить»', 'warn')".into());
-                        return;
-                    }
-                    req.disc = BatchFieldAction::Replace(v);
-                }
-                ("disc", "clear") => req.disc = BatchFieldAction::Clear,
-                (_, "keep") => return,
-                _ => {
-                    eval("app.toast('Недопустимая команда пакетного редактирования', 'err')".into());
-                    return;
-                }
-            }
-            let res = state.ws.lock().unwrap().apply_batch_edit_checked(&ids, &req);
-            push_sync(
-                state,
-                eval,
-                #[cfg(target_os = "macos")]
-                menus,
-            );
-            if let Err(msg) = res {
-                if let Ok(j) = serde_json::to_string(&msg) {
-                    eval(format!("app.toast({j}, 'warn')"));
-                }
-            }
-        }
-
-        UiCommand::ApplyBatchArtistRows { targets, changes, additions } => {
-            let result = state.ws.lock().unwrap().apply_batch_artist_rows(&targets, &changes, &additions);
-            if result.is_ok() {
-                state.invalidate_full_clear();
-            }
-            push_sync(
-                state,
-                eval,
-                #[cfg(target_os = "macos")]
-                menus,
-            );
-            if let Err(message) = result {
-                if let Ok(json) = serde_json::to_string(&message) {
-                    eval(format!("app.toast({json}, 'warn')"));
-                }
-            }
         }
 
         UiCommand::PreviewAutonumber { ids, options, request } => {

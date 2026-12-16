@@ -3,6 +3,7 @@
 #[path = "../src/ipc.rs"]
 mod ipc;
 use ipc::UiCommand;
+use retag::form::{FieldMode, FormCommand, FormField};
 use retag::workspace::RawInspectMode;
 
 #[test]
@@ -22,6 +23,57 @@ fn all_ui_commands_deserialize() {
     }
     assert_eq!(commands.len(), 50);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn form_commands_preserve_tokens_cells_and_text() {
+    for (body, expected) in [
+        (
+            r#"{"kind":"input","field":"artists","slot":"row-1","text":"  text "}"#,
+            FormCommand::Input {
+                field: FormField::Artists,
+                slot: "row-1".into(),
+                text: "  text ".into(),
+            },
+        ),
+        (
+            r#"{"kind":"addRow","field":"artists"}"#,
+            FormCommand::AddRow {
+                field: FormField::Artists,
+            },
+        ),
+        (
+            r#"{"kind":"removeRow","field":"artists","slot":"row-1"}"#,
+            FormCommand::RemoveRow {
+                field: FormField::Artists,
+                slot: "row-1".into(),
+            },
+        ),
+        (
+            r#"{"kind":"setMode","field":"disc","mode":"clear"}"#,
+            FormCommand::SetMode {
+                field: FormField::Disc,
+                mode: FieldMode::Clear,
+            },
+        ),
+    ] {
+        let payload = format!(r#"{{"cmd":"form","ids":[2,1],"token":"view","command":{body}}}"#);
+        assert!(matches!(
+            serde_json::from_str::<UiCommand>(&payload),
+            Ok(UiCommand::Form { ids, token, command })
+                if ids == [2,1] && token == "view" && command == expected
+        ));
+    }
+    assert!(matches!(
+        serde_json::from_str::<UiCommand>(r#"{"cmd":"formFinish","ids":[1,2],"token":"view"}"#),
+        Ok(UiCommand::FormFinish { ids, token }) if ids == [1,2] && token == "view"
+    ));
+    for cmd in ["editSingle", "applyBatch", "applyBatchArtistRows"] {
+        let old = format!(
+            r#"{{"cmd":"{cmd}","id":1,"ids":[1],"field":"album","action":"clear","targets":[],"changes":[],"additions":[]}}"#
+        );
+        assert!(serde_json::from_str::<UiCommand>(&old).is_err(), "{cmd}");
+    }
 }
 
 #[test]
@@ -80,10 +132,8 @@ fn preserve_optional_fields_and_explicit_confirmation() {
         _ => panic!("expected InspectRawPage"),
     }
 
-    match serde_json::from_str::<UiCommand>(
-        r#"{"cmd":"confirmFullClearSave","token":"fc-42-999"}"#,
-    )
-    .unwrap()
+    match serde_json::from_str::<UiCommand>(r#"{"cmd":"confirmFullClearSave","token":"fc-42-999"}"#)
+        .unwrap()
     {
         UiCommand::ConfirmFullClearSave { token } => assert_eq!(token, "fc-42-999"),
         _ => panic!("expected ConfirmFullClearSave"),
@@ -94,7 +144,10 @@ fn preserve_optional_fields_and_explicit_confirmation() {
     )
     .unwrap()
     {
-        UiCommand::ConfirmDropSubfolders { request_id, include_subfolders } => {
+        UiCommand::ConfirmDropSubfolders {
+            request_id,
+            include_subfolders,
+        } => {
             assert_eq!(request_id, 15);
             assert!(include_subfolders);
         }
