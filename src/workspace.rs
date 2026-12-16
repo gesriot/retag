@@ -1139,7 +1139,11 @@ impl Workspace {
         id: u64,
         apply: impl FnOnce(&mut FileEntry, &mut DraftEffects<'a>) -> bool,
     ) {
-        let watch_source = self.form.get_mut().unwrap().contains(id);
+        let watch_source = self
+            .form
+            .get_mut()
+            .expect("the form state mutex is never poisoned")
+            .contains(id);
         let Some(entry) = self.entry_mut(id) else { return };
         if matches!(entry.last_op, LastOperation::Saving) { return; }
         let previous_decisions = watch_source.then(|| entry.decisions.clone());
@@ -1185,7 +1189,10 @@ impl Workspace {
         });
         self.reanalyze(id);
         if watch_source && source_changed {
-            self.form.get_mut().unwrap().invalidate();
+            self.form
+                .get_mut()
+                .expect("the form state mutex is never poisoned")
+                .invalidate();
         }
     }
 

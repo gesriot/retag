@@ -334,6 +334,7 @@ struct SessionSlot {
     baseline: String,
     initial: Option<String>,
     text: Option<String>,
+    typed: bool,
     locked: bool,
 }
 
@@ -344,6 +345,7 @@ impl From<SlotView> for SessionSlot {
             baseline: slot.baseline,
             initial: Some(slot.text.clone()),
             text: Some(slot.text),
+            typed: false,
             locked: slot.locked,
         }
     }
@@ -382,8 +384,9 @@ impl FieldSession {
     }
 
     fn view(&self) -> FieldView {
-        let mode = self.mode();
-        let warning = self.empty_replacement().then(|| EMPTY_REPLACEMENT.into());
+        let empty_replacement = self.empty_replacement();
+        let mode = self.mode(empty_replacement);
+        let warning = empty_replacement.then(|| EMPTY_REPLACEMENT.into());
         FieldView {
             field: self.field,
             mode,
@@ -410,9 +413,10 @@ impl FieldSession {
         }
     }
 
-    fn mode(&self) -> FieldMode {
+    fn mode(&self, empty_replacement: bool) -> FieldMode {
         self.explicit.unwrap_or_else(|| {
-            if self.slots.iter().any(SessionSlot::changed)
+            if empty_replacement
+                || self.slots.iter().any(SessionSlot::changed)
                 || (self.earlier.len() == 1 && self.field.has_edit(&self.earlier[0].edits))
             {
                 FieldMode::Replace
@@ -423,7 +427,18 @@ impl FieldSession {
     }
 
     fn empty_replacement(&self) -> bool {
-        self.explicit == Some(FieldMode::Replace)
+        if self.earlier.len() < 2 {
+            return false;
+        }
+        let replacing = match self.explicit {
+            Some(FieldMode::Replace) => true,
+            None if self.field != FormField::Artists || self.mixed => {
+                // An input can be blank even when it matches the displayed baseline.
+                self.slots.first().is_some_and(|slot| slot.typed)
+            }
+            _ => false,
+        };
+        replacing
             && self
                 .slots
                 .iter()
@@ -437,7 +452,13 @@ impl FieldSession {
                 if self.explicit == Some(FieldMode::Clear) {
                     self.explicit = None;
                 }
-                self.slots.iter_mut().find(|s| s.id == slot).unwrap().text = Some(text);
+                let target = self
+                    .slots
+                    .iter_mut()
+                    .find(|s| s.id == slot)
+                    .expect("validate_command accepted only known slots");
+                target.text = Some(text);
+                target.typed = true;
             }
             FormCommand::AddRow { .. } => {
                 if self.explicit == Some(FieldMode::Clear) {
@@ -448,6 +469,7 @@ impl FieldSession {
                     baseline: String::new(),
                     initial: None,
                     text: Some(String::new()),
+                    typed: false,
                     locked: false,
                 });
             }
@@ -455,11 +477,16 @@ impl FieldSession {
                 if self.explicit == Some(FieldMode::Clear) {
                     self.explicit = None;
                 }
-                let index = self.slots.iter().position(|s| s.id == slot).unwrap();
+                let index = self
+                    .slots
+                    .iter()
+                    .position(|s| s.id == slot)
+                    .expect("validate_command accepted only known slots");
                 let placeholder = index == 0
                     && self.earlier.len() > 1
                     && (self.mixed || self.earlier.iter().all(|saved| saved.list.ids.is_empty()));
                 self.slots[index].text = placeholder.then(String::new);
+                self.slots[index].typed = false;
             }
             FormCommand::SetMode { mode, .. } => self.explicit = Some(mode),
         }
@@ -576,7 +603,10 @@ impl Workspace {
     pub fn form_view(&self, ids: &[u64]) -> FormView {
         let selection = self.form_selection(ids);
         let entries: Vec<_> = ids.iter().filter_map(|&id| self.entry(id)).collect();
-        let mut state = self.form.lock().unwrap();
+        let mut state = self
+            .form
+            .lock()
+            .expect("the form state mutex is never poisoned");
         if state.selection.as_ref() != Some(&selection) {
             state.invalidate();
             state.token = next_op_seq().to_string();
@@ -626,7 +656,10 @@ impl Workspace {
         command: FormCommand,
     ) -> Result<FormView, FormError> {
         let selection = self.form_selection(ids);
-        let state = self.form.get_mut().unwrap();
+        let state = self
+            .form
+            .get_mut()
+            .expect("the form state mutex is never poisoned");
         if state.selection.as_ref() != Some(&selection) || state.token != token {
             return Err(FormError::StaleToken);
         }
@@ -639,7 +672,7 @@ impl Workspace {
             .fields
             .into_iter()
             .find(|view| view.field == field)
-            .unwrap();
+            .expect("form_view contains every field targeted by form commands");
         validate_command(&field_view, ids.len(), &command)?;
 
         if ids.len() == 1
@@ -651,7 +684,11 @@ impl Workspace {
                 }
             )
         {
-            self.form.get_mut().unwrap().fields.remove(&field);
+            self.form
+                .get_mut()
+                .expect("the form state mutex is never poisoned")
+                .fields
+                .remove(&field);
             self.revert_basic_field_edit(ids[0], field.key());
         } else if ids.len() == 1 && field != FormField::Artists {
             let FormCommand::Input { text, .. } = command else {
@@ -676,7 +713,12 @@ impl Workspace {
                 true
             });
         } else {
-            let existing = self.form.get_mut().unwrap().fields.remove(&field);
+            let existing = self
+                .form
+                .get_mut()
+                .expect("the form state mutex is never poisoned")
+                .fields
+                .remove(&field);
             // Keep on a field without a session leaves its individual drafts intact.
             if existing.is_some()
                 || !matches!(
@@ -692,7 +734,10 @@ impl Workspace {
                 });
                 session.apply_command(command);
                 session.apply_to_files(self);
-                let state = self.form.get_mut().unwrap();
+                let state = self
+                    .form
+                    .get_mut()
+                    .expect("the form state mutex is never poisoned");
                 if session.explicit != Some(FieldMode::Keep) && state.selection.is_some() {
                     state.fields.insert(field, session);
                 }
@@ -884,13 +929,13 @@ mod tests {
                 std::process::id(),
                 next_op_seq()
             ));
-            fs::create_dir(&directory).unwrap();
+            fs::create_dir(&directory).expect("the unique fixture directory can be created");
             let paths: Vec<_> = sources
                 .iter()
                 .enumerate()
                 .map(|(index, frames)| {
                     let path = directory.join(format!("{index}.mp3"));
-                    fs::write(&path, mp3(frames)).unwrap();
+                    fs::write(&path, mp3(frames)).expect("the fixture MP3 can be written");
                     path
                 })
                 .collect();
@@ -914,7 +959,9 @@ mod tests {
 
     fn mp3(frames: &[OutputFrame]) -> Vec<u8> {
         [
-            serialize_id3v24(frames, None).unwrap().bytes,
+            serialize_id3v24(frames, None)
+                .expect("the fixture frames can be serialized")
+                .bytes,
             make_valid_mp3_frames(6),
         ]
         .concat()
@@ -933,7 +980,10 @@ mod tests {
     }
 
     fn field(view: &FormView, field: FormField) -> &FieldView {
-        view.fields.iter().find(|f| f.field == field).unwrap()
+        view.fields
+            .iter()
+            .find(|f| f.field == field)
+            .expect("the form view contains every field")
     }
 
     fn input(field: FormField, slot: &str, text: &str) -> FormCommand {
@@ -946,7 +996,8 @@ mod tests {
 
     fn send(ws: &mut Workspace, ids: &[u64], command: FormCommand) -> FormView {
         let token = ws.form_view(ids).token;
-        ws.form_command(ids, &token, command).unwrap()
+        ws.form_command(ids, &token, command)
+            .expect("the fixture command is valid for the current form")
     }
 
     fn mode(field: FormField, mode: FieldMode) -> FormCommand {
@@ -959,15 +1010,24 @@ mod tests {
         let ws = &mut files.workspace;
         let ids = &files.ids;
         let token = send(ws, ids, input(FormField::Album, "value", "Draft")).token;
-        ws.reload_reapply_edits(ids[0]).unwrap();
-        let before = ws.entry(ids[0]).unwrap().draft_version;
+        ws.reload_reapply_edits(ids[0])
+            .expect("the fixture can be reloaded");
+        let before = ws
+            .entry(ids[0])
+            .expect("the fixture was added")
+            .draft_version;
         let view = ws.form_view(ids);
         assert_ne!(view.token, token);
         assert_eq!(
             ws.form_command(ids, &token, input(FormField::Album, "value", "Late")),
             Err(FormError::StaleToken)
         );
-        assert_eq!(ws.entry(ids[0]).unwrap().draft_version, before);
+        assert_eq!(
+            ws.entry(ids[0])
+                .expect("the fixture was added")
+                .draft_version,
+            before
+        );
         assert_eq!(
             field(&ws.form_view(ids), FormField::Album).slots[0].text,
             "Draft"
@@ -994,14 +1054,14 @@ mod tests {
             assert_eq!(changed.token, initial.token);
             for &id in ids {
                 assert_eq!(
-                    ws.entry(id).unwrap().edits.album,
+                    ws.entry(id).expect("the fixture was added").edits.album,
                     FieldEdit::Set("Group".into())
                 );
             }
             send(ws, ids, undo);
             for (id, text) in ids.iter().zip(["Draft G", "Draft H"]) {
                 assert_eq!(
-                    ws.entry(*id).unwrap().edits.album,
+                    ws.entry(*id).expect("the fixture was added").edits.album,
                     FieldEdit::Set(text.into())
                 );
             }
@@ -1009,7 +1069,7 @@ mod tests {
         send(ws, ids, input(album, "value", "Album"));
         for &id in ids {
             assert_eq!(
-                ws.entry(id).unwrap().edits.album,
+                ws.entry(id).expect("the fixture was added").edits.album,
                 FieldEdit::Set("Album".into())
             );
         }
@@ -1027,17 +1087,22 @@ mod tests {
             let before = ws.form_view(&[id]);
             let row = &field(&before, FormField::Artists).slots[1].id;
             send(ws, &[id], input(FormField::Artists, row, draft));
-            fs::write(path, mp3(&artists(&["Old", "Extra", "Old", "Keep"]))).unwrap();
-            ws.reload_reapply_edits(id).unwrap();
+            fs::write(path, mp3(&artists(&["Old", "Extra", "Old", "Keep"])))
+                .expect("the fixture MP3 can be overwritten");
+            ws.reload_reapply_edits(id)
+                .expect("the changed fixture can be reloaded");
         }
-        let version = ws.entry(ids[0]).unwrap().draft_version;
+        let version = ws
+            .entry(ids[0])
+            .expect("the fixture was added")
+            .draft_version;
         for selection in [&ids[..1], &ids[..]] {
             let view = ws.form_view(selection);
             let locked = field(&view, FormField::Artists)
                 .slots
                 .iter()
                 .find(|slot| slot.locked)
-                .unwrap();
+                .expect("the unmatched row remains visible and locked");
             assert_eq!(
                 ws.form_command(
                     selection,
@@ -1047,22 +1112,33 @@ mod tests {
                 Err(FormError::LockedSlot)
             );
         }
-        assert_eq!(ws.entry(ids[0]).unwrap().draft_version, version);
+        assert_eq!(
+            ws.entry(ids[0])
+                .expect("the fixture was added")
+                .draft_version,
+            version
+        );
 
         let earlier: Vec<_> = ids
             .iter()
-            .map(|&id| ws.entry(id).unwrap().edits.list_edits[ARTISTS].clone())
+            .map(|&id| {
+                ws.entry(id)
+                    .expect("the fixture was added")
+                    .edits
+                    .list_edits[ARTISTS]
+                    .clone()
+            })
             .collect();
         send(ws, ids, input(FormField::Artists, "row-0", "Edited"));
         send(ws, ids, input(FormField::Artists, "row-0", "Old"));
         for ((&id, draft), expected) in ids.iter().zip(earlier).zip(["Draft G", "Draft H"]) {
-            let entry = ws.entry(id).unwrap();
+            let entry = ws.entry(id).expect("the fixture was added");
             assert_eq!(entry.edits.list_edits[ARTISTS], draft);
             assert!(
                 entry
                     .analysis
                     .as_ref()
-                    .unwrap()
+                    .expect("the fixture was analyzed")
                     .decisions
                     .iter()
                     .any(|issue| {
@@ -1090,11 +1166,79 @@ mod tests {
                 assert_eq!(view.mode, FieldMode::Replace);
                 assert!(view.warning.is_some());
                 for &id in ids {
-                    let entry = ws.entry(id).unwrap();
+                    let entry = ws.entry(id).expect("the fixture was added");
                     assert_eq!(entry.draft_version, 0);
                     assert!(!entry.has_unsaved_changes());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn blank_mixed_artist_input_warns_and_preserves_individual_drafts() {
+        let mut files = Files::new(&[artists(&["One"]), artists(&["Two"])]);
+        let ws = &mut files.workspace;
+        let ids = &files.ids;
+        let artists = FormField::Artists;
+        for (&id, draft) in ids.iter().zip(["Draft One", "Draft Two"]) {
+            let single = ws.form_view(&[id]);
+            let slot = &field(&single, artists).slots[0].id;
+            send(ws, &[id], input(artists, slot, draft));
+        }
+        let earlier: Vec<_> = ids
+            .iter()
+            .map(|&id| ws.entry(id).expect("the fixture was added").edits.clone())
+            .collect();
+        let before = ws.form_view(ids);
+        assert_eq!(field(&before, artists).slots[0].text, "");
+        assert_eq!(field(&before, artists).mode, FieldMode::Keep);
+
+        for blank in ["", " \t\u{a0}"] {
+            let warned = send(ws, ids, input(artists, "row-0", blank));
+            assert_eq!(warned.token, before.token);
+            let view = field(&warned, artists);
+            assert_eq!(view.mode, FieldMode::Replace);
+            assert_eq!(view.warning.as_deref(), Some(EMPTY_REPLACEMENT));
+            assert_eq!(view.slots[0].text, blank);
+            for (&id, draft) in ids.iter().zip(&earlier) {
+                assert_eq!(&ws.entry(id).expect("the fixture was added").edits, draft);
+            }
+
+            let changed = send(ws, ids, input(artists, "row-0", " Group "));
+            assert_eq!(field(&changed, artists).warning, None);
+            for &id in ids {
+                let entry = ws.entry(id).expect("the fixture was added");
+                assert_eq!(
+                    entry
+                        .analysis
+                        .as_ref()
+                        .expect("the fixture was analyzed")
+                        .artists,
+                    [" Group "]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn erasing_the_only_row_in_identical_artist_lists_removes_it() {
+        let mut files = Files::new(&[artists(&["One"]), artists(&["One"])]);
+        let ws = &mut files.workspace;
+        let ids = &files.ids;
+        let artists = FormField::Artists;
+        let erased = send(ws, ids, input(artists, "row-0", ""));
+        assert_eq!(field(&erased, artists).mode, FieldMode::Replace);
+        assert_eq!(field(&erased, artists).warning, None);
+        for &id in ids {
+            let entry = ws.entry(id).expect("the fixture was added");
+            assert!(
+                entry
+                    .analysis
+                    .as_ref()
+                    .expect("the fixture was analyzed")
+                    .artists
+                    .is_empty()
+            );
         }
     }
 
@@ -1107,7 +1251,10 @@ mod tests {
         for selection in [&ids[..1], &ids[..]] {
             let initial = ws.form_view(selection);
             let added = send(ws, selection, FormCommand::AddRow { field: artists });
-            let row = field(&added, artists).slots.last().unwrap();
+            let row = field(&added, artists)
+                .slots
+                .last()
+                .expect("AddRow appends a slot");
             assert!(row.id.starts_with("new-"));
             assert!(row.text.is_empty());
             assert_eq!(added.token, initial.token);
@@ -1115,7 +1262,12 @@ mod tests {
             assert_eq!(edited.token, initial.token);
             for &id in selection {
                 assert_eq!(
-                    ws.entry(id).unwrap().analysis.as_ref().unwrap().artists,
+                    ws.entry(id)
+                        .expect("the fixture was added")
+                        .analysis
+                        .as_ref()
+                        .expect("the fixture was analyzed")
+                        .artists,
                     ["One", " Café "]
                 );
             }
@@ -1128,11 +1280,11 @@ mod tests {
                 },
             );
             assert_eq!(removed, initial);
-            assert!(
-                selection
-                    .iter()
-                    .all(|&id| !ws.entry(id).unwrap().has_unsaved_changes())
-            );
+            assert!(selection.iter().all(|&id| {
+                !ws.entry(id)
+                    .expect("the fixture was added")
+                    .has_unsaved_changes()
+            }));
         }
     }
 
@@ -1160,20 +1312,24 @@ mod tests {
         let ids = &files.ids;
         send(ws, ids, input(FormField::Artists, "row-0", " Cafe\u{301} "));
         for &id in ids {
-            let entry = ws.entry(id).unwrap();
+            let entry = ws.entry(id).expect("the fixture was added");
             assert_eq!(entry.edits.artists, FieldEdit::Unchanged);
-            let analysis = entry.analysis.as_ref().unwrap();
+            let analysis = entry.analysis.as_ref().expect("the fixture was analyzed");
             assert_eq!(analysis.artists, [" Café "]);
             assert!(!analysis.conflicts.iter().any(|c| c.frame_id == ARTISTS));
         }
         send(ws, ids, input(FormField::Artists, "row-0", ""));
-        assert!(!ws.entry(ids[0]).unwrap().has_unsaved_changes());
+        assert!(
+            !ws.entry(ids[0])
+                .expect("the fixture was added")
+                .has_unsaved_changes()
+        );
         assert_eq!(
             ws.entry(ids[0])
-                .unwrap()
+                .expect("the fixture was added")
                 .analysis
                 .as_ref()
-                .unwrap()
+                .expect("the fixture was analyzed")
                 .conflicts[0]
                 .id,
             "conflict:TPE1"
@@ -1193,10 +1349,10 @@ mod tests {
         assert_eq!(before.token, changed.token);
         assert!(
             !ws.entry(ids[0])
-                .unwrap()
+                .expect("the fixture was added")
                 .analysis
                 .as_ref()
-                .unwrap()
+                .expect("the fixture was analyzed")
                 .conflicts
                 .iter()
                 .any(|c| c.id == "conflict:TPOS")
@@ -1205,18 +1361,19 @@ mod tests {
         assert_eq!(before, restored);
         assert!(
             ws.entry(ids[0])
-                .unwrap()
+                .expect("the fixture was added")
                 .analysis
                 .as_ref()
-                .unwrap()
+                .expect("the fixture was analyzed")
                 .conflicts
                 .iter()
                 .any(|c| c.id == "conflict:TPOS" && c.chosen_index.is_none())
         );
-        assert!(
-            ids.iter()
-                .all(|&id| !ws.entry(id).unwrap().has_unsaved_changes())
-        );
+        assert!(ids.iter().all(|&id| {
+            !ws.entry(id)
+                .expect("the fixture was added")
+                .has_unsaved_changes()
+        }));
     }
 
     #[test]
@@ -1235,16 +1392,23 @@ mod tests {
         let edited = send(ws, ids, input(FormField::Artists, "row-1", " Cafe\u{301} "));
         assert_eq!(edited.token, original.token);
         for &id in ids {
-            let entry = ws.entry(id).unwrap();
+            let entry = ws.entry(id).expect("the fixture was added");
             assert_eq!(entry.edits.artists, FieldEdit::Unchanged);
-            assert_eq!(entry.analysis.as_ref().unwrap().artists, ["Òåñò", " Café "]);
+            assert_eq!(
+                entry
+                    .analysis
+                    .as_ref()
+                    .expect("the fixture was analyzed")
+                    .artists,
+                ["Òåñò", " Café "]
+            );
         }
         let reading = &ws
             .entry(ids[0])
-            .unwrap()
+            .expect("the fixture was added")
             .analysis
             .as_ref()
-            .unwrap()
+            .expect("the fixture was analyzed")
             .pending_encodings[0];
         assert_eq!(reading.confirmed, None);
         ws.set_encoding_for_file(ids[0], None, LegacyEncoding::Windows1251);
