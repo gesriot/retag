@@ -44,7 +44,11 @@ fn text(id: &str, values: &[&str]) -> Vec<u8> {
 }
 
 fn v24(frames: &[Vec<u8>]) -> Vec<u8> {
-    [make_v24_tag(frames, false, false, false, 64), sample_mp3_audio()].concat()
+    [
+        make_v24_tag(frames, false, false, false, 64),
+        sample_mp3_audio(),
+    ]
+    .concat()
 }
 
 fn fixtures() -> Vec<Fixture> {
@@ -78,7 +82,11 @@ fn fixtures() -> Vec<Fixture> {
         Fixture {
             name: "tag-alter-flag",
             bytes: v24(&[
-                make_v24_frame("TPE1", [0x40, 0], &text_payload_utf8_multi(&["Alpha", "Beta"])),
+                make_v24_frame(
+                    "TPE1",
+                    [0x40, 0],
+                    &text_payload_utf8_multi(&["Alpha", "Beta"]),
+                ),
                 text("TALB", &["Album"]),
             ]),
         },
@@ -95,6 +103,14 @@ fn fixtures() -> Vec<Fixture> {
             ]),
         },
         Fixture {
+            name: "album-conflict",
+            bytes: v24(&[
+                text("TIT2", &["Song"]),
+                text("TALB", &["Alpha"]),
+                text("TALB", &["Beta"]),
+            ]),
+        },
+        Fixture {
             name: "alpha",
             bytes: v24(&[
                 text("TIT2", &["Song"]),
@@ -106,7 +122,11 @@ fn fixtures() -> Vec<Fixture> {
         Fixture {
             name: "legacy-reading",
             bytes: v24(&[
-                make_v24_frame("TPE1", [0, 0], &latin1(&[0xd2, 0xe5, 0xf1, 0xf2, 0, b'O', b'l', b'd'])),
+                make_v24_frame(
+                    "TPE1",
+                    [0, 0],
+                    &latin1(&[0xd2, 0xe5, 0xf1, 0xf2, 0, b'O', b'l', b'd']),
+                ),
                 text("TALB", &["Album"]),
             ]),
         },
@@ -133,7 +153,10 @@ fn fixtures() -> Vec<Fixture> {
         },
         Fixture {
             name: "repeated-rows",
-            bytes: v24(&[text("TPE1", &["Old", "Old", "Keep"]), text("TALB", &["Album"])]),
+            bytes: v24(&[
+                text("TPE1", &["Old", "Old", "Keep"]),
+                text("TALB", &["Album"]),
+            ]),
         },
         Fixture {
             name: "id3v1",
@@ -181,7 +204,13 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Field; 5] = [Field::Title, Field::Album, Field::Year, Field::Track, Field::Disc];
+    const ALL: [Field; 5] = [
+        Field::Title,
+        Field::Album,
+        Field::Year,
+        Field::Track,
+        Field::Disc,
+    ];
     const BATCH: [Field; 3] = [Field::Album, Field::Year, Field::Disc];
 
     fn frame(self) -> &'static str {
@@ -197,9 +226,15 @@ impl Field {
     /// Texts a user may type on the way, including invalid and empty ones.
     fn drafts(self) -> &'static [&'static str] {
         match self {
-            Field::Title | Field::Album => {
-                &["Alpha1", "  Spaced  ", "Cafe\u{301}", "\tTab\t", "x\r\ny", "", "Beta"]
-            }
+            Field::Title | Field::Album => &[
+                "Alpha1",
+                "  Spaced  ",
+                "Cafe\u{301}",
+                "\tTab\t",
+                "x\r\ny",
+                "",
+                "Beta",
+            ],
             Field::Year => &["1999", "abcd", "", "2001-13-40"],
             Field::Track => &["7", "x", "", "07/12", "0"],
             Field::Disc => &["2", "z", "", "1/3"],
@@ -209,7 +244,9 @@ impl Field {
     /// Valid values a user may keep.
     fn values(self) -> &'static [&'static str] {
         match self {
-            Field::Title | Field::Album => &["Alpha1", "  Spaced  ", "Cafe\u{301}", "\tTab\t", "Beta"],
+            Field::Title | Field::Album => {
+                &["Alpha1", "  Spaced  ", "Cafe\u{301}", "\tTab\t", "Beta"]
+            }
             Field::Year => &["1999", "2010"],
             Field::Track => &["7", "07/12"],
             Field::Disc => &["2", "1/3"],
@@ -230,17 +267,36 @@ const ROW_TEXTS: &[&str] = &[
     "Old",
 ];
 
+/// The buttons «Не менять», «Заменить», «Очистить» of a batch field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    Keep,
+    Replace,
+    Clear,
+}
+
 #[derive(Clone, Debug)]
 enum Op {
+    /// Text typed into a field of a single-file form.
     Type(Field, String),
+    /// «Отменить правку» of a field.
     Revert(Field),
     TypeRow(String, String),
     AddRow(String),
     DropAddedRow,
     RemoveRow(String),
     RevertArtists,
+    /// Text typed into a row of the batch artist field.
     BatchTypeRow(usize, String),
+    /// «Заменить» pressed, then the value typed.
     BatchReplace(Field, String),
+    /// Text typed into a batch field without pressing a button first.
+    /// For the artists of a group with different lists, the first row.
+    BatchType(Option<Field>, String),
+    /// A button of a batch field; `None` is the artist field.
+    BatchMode(Option<Field>, Mode),
+    /// An edit made to one file of the selection alone.
+    Only(usize, Box<Op>),
 }
 
 /// What the user sees in the form.
@@ -271,15 +327,34 @@ mod driver {
     /// Applies one edit to every file in `ids`, the way the GUI sends it.
     pub fn apply(ws: &mut Workspace, ids: &[u64], op: &Op) -> Result<(), String> {
         match op {
+            Op::Only(index, op) => return apply(ws, &ids[*index..=*index], op),
+            // The batch form decides in JavaScript whether typing is an edit;
+            // the core has no command for it yet.
+            Op::BatchType(_, text) => {
+                return Err(format!(
+                    "typing {text:?} into a batch field needs the form commands of docs/edit-model.md"
+                ));
+            }
+            Op::BatchMode(_, mode) => {
+                return Err(format!(
+                    "the {mode:?} button needs the form commands of docs/edit-model.md"
+                ));
+            }
             Op::BatchTypeRow(index, value) => {
                 let targets: Vec<_> = ids
                     .iter()
                     .map(|&id| BatchArtistTarget {
                         id,
-                        token: ws.entry(id).and_then(|e| e.batch_artist_token()).unwrap_or_default(),
+                        token: ws
+                            .entry(id)
+                            .and_then(|e| e.batch_artist_token())
+                            .unwrap_or_default(),
                     })
                     .collect();
-                let change = BatchArtistRowChange { index: *index, value: Some(value.clone()) };
+                let change = BatchArtistRowChange {
+                    index: *index,
+                    value: Some(value.clone()),
+                };
                 return ws.apply_batch_artist_rows(&targets, &[change], &[]);
             }
             Op::BatchReplace(field, value) => {
@@ -304,7 +379,13 @@ mod driver {
                 Op::DropAddedRow => ws.edit_list_row(id, ARTISTS, NEW_ROW, None),
                 Op::RemoveRow(row) => ws.edit_list_row(id, ARTISTS, row, None),
                 Op::RevertArtists => ws.revert_basic_field_edit(id, ARTISTS),
-                Op::BatchTypeRow(..) | Op::BatchReplace(..) => unreachable!("handled above"),
+                Op::BatchTypeRow(..)
+                | Op::BatchReplace(..)
+                | Op::BatchType(..)
+                | Op::BatchMode(..)
+                | Op::Only(..) => {
+                    unreachable!("handled above")
+                }
             }
         }
         Ok(())
@@ -313,7 +394,13 @@ mod driver {
     /// Text typed into a field of one file, mapped as `UiCommand::EditSingle` maps it.
     fn type_field(ws: &mut Workspace, id: u64, field: Field, value: &str) {
         let value = value.to_string();
-        let edit = |blank: bool| if blank { FieldEdit::Clear } else { FieldEdit::Set(value.clone()) };
+        let edit = |blank: bool| {
+            if blank {
+                FieldEdit::Clear
+            } else {
+                FieldEdit::Set(value.clone())
+            }
+        };
         let empty = value.is_empty();
         let blank = value.trim().is_empty();
         ws.edit_single_field(id, |e| match field {
@@ -361,7 +448,10 @@ struct Run {
 }
 
 fn shown(entry: &FileEntry) -> Shown {
-    let a = entry.analysis.as_ref().expect("files are analysed when added");
+    let a = entry
+        .analysis
+        .as_ref()
+        .expect("files are analysed when added");
     let value = |v: &Option<String>| v.clone().unwrap_or_default();
     Shown {
         fields: vec![
@@ -376,12 +466,18 @@ fn shown(entry: &FileEntry) -> Shown {
 }
 
 fn field_value(s: &Shown, field: Field) -> &str {
-    let index = Field::ALL.iter().position(|f| *f == field).expect("field is listed in ALL");
+    let index = Field::ALL
+        .iter()
+        .position(|f| *f == field)
+        .expect("field is listed in ALL");
     &s.fields[index]
 }
 
 fn questions(entry: &FileEntry) -> Vec<String> {
-    let a = entry.analysis.as_ref().expect("files are analysed when added");
+    let a = entry
+        .analysis
+        .as_ref()
+        .expect("files are analysed when added");
     let mut q: Vec<String> = a
         .pending_encodings
         .iter()
@@ -394,7 +490,11 @@ fn questions(entry: &FileEntry) -> Vec<String> {
                 .map(|c| format!("conflict {} {}", c.frame_id, c.id)),
         )
         .chain(a.decisions.iter().map(|d| format!("decision {}", d.id)))
-        .chain(a.input_errors.iter().map(|e| format!("input error {}", e.field)))
+        .chain(
+            a.input_errors
+                .iter()
+                .map(|e| format!("input error {}", e.field)),
+        )
         .collect();
     q.sort();
     q
@@ -404,7 +504,12 @@ type Stamp = (Vec<u8>, u64, i64, i64);
 
 fn stamp(path: &Path) -> Stamp {
     let meta = std::fs::metadata(path).expect("test file exists");
-    (std::fs::read(path).expect("test file is readable"), meta.ino(), meta.mtime(), meta.mtime_nsec())
+    (
+        std::fs::read(path).expect("test file is readable"),
+        meta.ino(),
+        meta.mtime(),
+        meta.mtime_nsec(),
+    )
 }
 
 fn run(files: &[&Fixture], ops: &[Op], settle: bool) -> Run {
@@ -418,7 +523,8 @@ fn run(files: &[&Fixture], ops: &[Op], settle: bool) -> Run {
     let ids = ws.add_files(&paths).added_ids;
     assert_eq!(ids.len(), files.len(), "every fixture is accepted");
     for &id in &ids {
-        ws.build_snapshot_for_entry(id, None).expect("local test files have snapshots");
+        ws.build_snapshot_for_entry(id, None)
+            .expect("local test files have snapshots");
     }
     let before: Vec<Stamp> = paths.iter().map(|p| stamp(p)).collect();
     let mut rejected = None;
@@ -458,8 +564,15 @@ fn run(files: &[&Fixture], ops: &[Op], settle: bool) -> Run {
     }
     let mut fresh = Workspace::new();
     let reread_ids = fresh.add_files(&paths).added_ids;
-    let reread = reread_ids.iter().map(|&id| shown(fresh.entry(id).expect("added"))).collect();
-    Run { rejected, files: results, reread }
+    let reread = reread_ids
+        .iter()
+        .map(|&id| shown(fresh.entry(id).expect("added")))
+        .collect();
+    Run {
+        rejected,
+        files: results,
+        reread,
+    }
 }
 
 fn start(fx: &Fixture) -> (Shown, Vec<String>) {
@@ -467,7 +580,10 @@ fn start(fx: &Fixture) -> (Shown, Vec<String>) {
     let path = dir.write_file("start.mp3", &fx.bytes);
     let mut ws = Workspace::new();
     let id = ws.add_files(&[path]).added_ids[0];
-    (shown(ws.entry(id).expect("added")), driver::row_ids(&ws, id))
+    (
+        shown(ws.entry(id).expect("added")),
+        driver::row_ids(&ws, id),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -488,7 +604,8 @@ struct Frame {
 }
 
 fn synchsafe(b: &[u8]) -> usize {
-    b.iter().fold(0usize, |acc, &x| (acc << 7) | usize::from(x & 0x7f))
+    b.iter()
+        .fold(0usize, |acc, &x| (acc << 7) | usize::from(x & 0x7f))
 }
 
 fn decode_text(payload: &[u8]) -> Option<Vec<String>> {
@@ -500,7 +617,13 @@ fn decode_text(payload: &[u8]) -> Option<Vec<String>> {
             let big_endian = encoding == 2 || body.starts_with(&[0xfe, 0xff]);
             let units: Vec<u16> = body
                 .chunks_exact(2)
-                .map(|c| if big_endian { u16::from_be_bytes([c[0], c[1]]) } else { u16::from_le_bytes([c[0], c[1]]) })
+                .map(|c| {
+                    if big_endian {
+                        u16::from_be_bytes([c[0], c[1]])
+                    } else {
+                        u16::from_le_bytes([c[0], c[1]])
+                    }
+                })
                 .collect();
             String::from_utf16(&units).ok()?.replace('\u{feff}', "")
         }
@@ -526,14 +649,22 @@ fn frames(bytes: &[u8]) -> Vec<Frame> {
     while pos + 10 <= end && bytes[pos] != 0 {
         let id = String::from_utf8_lossy(&bytes[pos..pos + 4]).into_owned();
         let size = &bytes[pos + 4..pos + 8];
-        let len = if version == 4 { synchsafe(size) } else { u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize };
+        let len = if version == 4 {
+            synchsafe(size)
+        } else {
+            u32::from_be_bytes([size[0], size[1], size[2], size[3]]) as usize
+        };
         let body_end = (pos + 10 + len).min(end);
         let payload = &bytes[pos + 10..body_end];
         let content = match decode_text(payload).filter(|_| id.starts_with('T')) {
             Some(values) => Content::Text(values),
             None => Content::Raw(payload.to_vec()),
         };
-        out.push(Frame { id, flags: [bytes[pos + 8], bytes[pos + 9]], content });
+        out.push(Frame {
+            id,
+            flags: [bytes[pos + 8], bytes[pos + 9]],
+            content,
+        });
         pos = body_end;
     }
     out.sort();
@@ -541,7 +672,10 @@ fn frames(bytes: &[u8]) -> Vec<Frame> {
 }
 
 fn frames_without(bytes: &[u8], frame_id: &str) -> Vec<Frame> {
-    frames(bytes).into_iter().filter(|f| f.id != frame_id).collect()
+    frames(bytes)
+        .into_iter()
+        .filter(|f| f.id != frame_id)
+        .collect()
 }
 
 fn frame_diff(expected: &[u8], actual: &[u8]) -> String {
@@ -563,7 +697,11 @@ struct Report {
 
 impl Report {
     fn new(rule: &'static str) -> Self {
-        Self { rule, cases: 0, broken: BTreeMap::new() }
+        Self {
+            rule,
+            cases: 0,
+            broken: BTreeMap::new(),
+        }
     }
 
     fn fail(&mut self, key: String, example: impl FnOnce() -> String) {
@@ -585,7 +723,10 @@ impl Report {
         for (key, (count, example)) in &self.broken {
             let mut example = example.clone();
             if example.len() > 1200 {
-                let cut = (0..=1200).rev().find(|&i| example.is_char_boundary(i)).unwrap_or(0);
+                let cut = (0..=1200)
+                    .rev()
+                    .find(|&i| example.is_char_boundary(i))
+                    .unwrap_or(0);
                 example.truncate(cut);
                 example.push('…');
             }
@@ -595,49 +736,85 @@ impl Report {
     }
 }
 
+fn field_name(field: Option<Field>) -> &'static str {
+    match field {
+        Some(Field::Title) => "title",
+        Some(Field::Album) => "album",
+        Some(Field::Year) => "year",
+        Some(Field::Track) => "track",
+        Some(Field::Disc) => "disc",
+        None => "artists",
+    }
+}
+
+fn op_name(op: &Op) -> &'static str {
+    match op {
+        Op::Type(f, _) | Op::Revert(f) | Op::BatchReplace(f, _) => field_name(Some(*f)),
+        Op::BatchType(f, _) | Op::BatchMode(f, _) => field_name(*f),
+        Op::TypeRow(..) | Op::BatchTypeRow(..) | Op::RevertArtists => "artist row",
+        Op::AddRow(_) | Op::DropAddedRow => "added artist row",
+        Op::RemoveRow(_) => "removed artist row",
+        Op::Only(_, op) => op_name(op),
+    }
+}
+
 fn target(ops: &[Op]) -> String {
-    let mut names: Vec<&str> = ops
-        .iter()
-        .map(|op| match op {
-            Op::Type(f, _) | Op::Revert(f) | Op::BatchReplace(f, _) => match f {
-                Field::Title => "title",
-                Field::Album => "album",
-                Field::Year => "year",
-                Field::Track => "track",
-                Field::Disc => "disc",
-            },
-            Op::TypeRow(..) | Op::BatchTypeRow(..) => "artist row",
-            Op::AddRow(_) | Op::DropAddedRow => "added artist row",
-            Op::RemoveRow(_) => "removed artist row",
-            Op::RevertArtists => "artist row",
-        })
-        .collect();
+    let mut names: Vec<&str> = ops.iter().map(op_name).collect();
     names.sort_unstable();
     names.dedup();
     names.join(" + ")
 }
 
 /// Compares an edited file with its untouched control and records every difference.
-fn compare_untouched(report: &mut Report, file: &str, ops: &[Op], control: &FileResult, edited: &FileResult) {
+fn compare_untouched(
+    report: &mut Report,
+    file: &str,
+    ops: &[Op],
+    control: &FileResult,
+    edited: &FileResult,
+) {
     let key = |what: &str| format!("{file} · {} · {what}", target(ops));
     let seq = || format!("{ops:?}");
     if edited.plan != control.plan {
-        report.fail(key("save plan"), || format!("{} instead of {} after {}", edited.plan, control.plan, seq()));
+        report.fail(key("save plan"), || {
+            format!(
+                "{} instead of {} after {}",
+                edited.plan,
+                control.plan,
+                seq()
+            )
+        });
     }
     if edited.questions != control.questions {
         report.fail(key("open questions"), || {
-            format!("{:?} instead of {:?} after {}", edited.questions, control.questions, seq())
+            format!(
+                "{:?} instead of {:?} after {}",
+                edited.questions,
+                control.questions,
+                seq()
+            )
         });
     }
     if edited.marked_changed != control.marked_changed {
         report.fail(key("marked as changed"), || format!("after {}", seq()));
     }
     if edited.bytes != control.bytes {
-        report.fail(key("saved bytes"), || format!("{} after {}", frame_diff(&control.bytes, &edited.bytes), seq()));
+        report.fail(key("saved bytes"), || {
+            format!(
+                "{} after {}",
+                frame_diff(&control.bytes, &edited.bytes),
+                seq()
+            )
+        });
     }
     if edited.rewritten != control.rewritten {
         report.fail(key("file rewritten"), || {
-            format!("rewritten={} instead of {} after {}", edited.rewritten, control.rewritten, seq())
+            format!(
+                "rewritten={} instead of {} after {}",
+                edited.rewritten,
+                control.rewritten,
+                seq()
+            )
         });
     }
 }
@@ -733,7 +910,11 @@ fn undone_sequence(rng: &mut Rng, start: &Shown, row_ids: &[String]) -> Vec<Op> 
                 for _ in 0..k {
                     edits.push(Op::AddRow(rng.pick(ROW_TEXTS).into()));
                 }
-                undo.push(if rng.coin() { Op::DropAddedRow } else { Op::RevertArtists });
+                undo.push(if rng.coin() {
+                    Op::DropAddedRow
+                } else {
+                    Op::RevertArtists
+                });
             }
             Target::Removal(i) => {
                 edits.push(Op::RemoveRow(row_ids[i].clone()));
@@ -752,7 +933,8 @@ fn undone_sequence(rng: &mut Rng, start: &Shown, row_ids: &[String]) -> Vec<Op> 
 
 #[test]
 fn i1_undone_edit_leaves_the_file_untouched() {
-    let mut report = Report::new("I1. An edit that the user undid leaves the file as if it was never touched");
+    let mut report =
+        Report::new("I1. An edit that the user undid leaves the file as if it was never touched");
     for fx in fixtures() {
         let control = run(&[&fx], &[], false);
         let (start, row_ids) = start(&fx);
@@ -762,9 +944,19 @@ fn i1_undone_edit_leaves_the_file_untouched() {
             let edited = run(&[&fx], &ops, false);
             report.cases += 1;
             if let Some(message) = &edited.rejected {
-                report.fail(format!("{} · {} · command rejected", fx.name, target(&ops)), || message.clone());
+                report.fail(
+                    format!("{} · {} · command rejected", fx.name, target(&ops)),
+                    || message.clone(),
+                );
+                continue;
             }
-            compare_untouched(&mut report, fx.name, &ops, &control.files[0], &edited.files[0]);
+            compare_untouched(
+                &mut report,
+                fx.name,
+                &ops,
+                &control.files[0],
+                &edited.files[0],
+            );
         }
     }
     report.finish();
@@ -772,13 +964,18 @@ fn i1_undone_edit_leaves_the_file_untouched() {
 
 #[test]
 fn i1_undone_batch_edit_leaves_every_file_untouched() {
-    let mut report = Report::new("I1. A batch edit that the user undid leaves every file as if it was never touched");
+    let mut report = Report::new(
+        "I1. A batch edit that the user undid leaves every file as if it was never touched",
+    );
     for &(a, b) in GROUPS {
         let (fa, fb) = (fixture(a), fixture(b));
         let controls = [run(&[&fa], &[], false), run(&[&fb], &[], false)];
         let (start, _) = start(&fa);
         if start.artists != start_of(&fb).artists {
-            report.fail(format!("{a} + {b} · group shows different artists"), String::new);
+            report.fail(
+                format!("{a} + {b} · group shows different artists"),
+                String::new,
+            );
             continue;
         }
         for seed in 0..SEQUENCES_PER_FILE / 2 {
@@ -787,15 +984,25 @@ fn i1_undone_batch_edit_leaves_every_file_untouched() {
             let mut ops: Vec<Op> = (0..1 + rng.below(3))
                 .map(|_| Op::BatchTypeRow(row, rng.pick(ROW_TEXTS).into()))
                 .collect();
-            ops.push(Op::BatchTypeRow(row, start.artists.get(row).cloned().unwrap_or_default()));
+            ops.push(Op::BatchTypeRow(
+                row,
+                start.artists.get(row).cloned().unwrap_or_default(),
+            ));
             let edited = run(&[&fa, &fb], &ops, false);
             report.cases += 1;
             if let Some(message) = &edited.rejected {
                 report.fail(format!("{a} + {b} · command rejected"), || message.clone());
+                continue;
             }
             for (i, name) in [a, b].iter().enumerate() {
                 let file = format!("{name} in {a} + {b}");
-                compare_untouched(&mut report, &file, &ops, &controls[i].files[0], &edited.files[i]);
+                compare_untouched(
+                    &mut report,
+                    &file,
+                    &ops,
+                    &controls[i].files[0],
+                    &edited.files[i],
+                );
             }
         }
     }
@@ -821,7 +1028,8 @@ fn other_questions(questions: &[String], frame: &str, row: Option<usize>) -> Vec
             Some(i) => {
                 let id = q.split_once(' ').map_or(q.as_str(), |(_, id)| id);
                 let part = i.to_string();
-                !(id.starts_with(&format!("enc:{frame}:")) && id.split(':').nth(5) == Some(part.as_str()))
+                !(id.starts_with(&format!("enc:{frame}:"))
+                    && id.split(':').nth(5) == Some(part.as_str()))
             }
         })
         .cloned()
@@ -845,7 +1053,11 @@ fn i2_edit_changes_only_its_own_value() {
             for _ in 0..EDITS_PER_TARGET {
                 let value = rng.pick(f.values());
                 if value != field_value(&start, f) {
-                    cases.push((vec![Op::Type(f, value.into())], Target::Field(f), value.into()));
+                    cases.push((
+                        vec![Op::Type(f, value.into())],
+                        Target::Field(f),
+                        value.into(),
+                    ));
                 }
             }
         }
@@ -853,7 +1065,11 @@ fn i2_edit_changes_only_its_own_value() {
             for _ in 0..EDITS_PER_TARGET {
                 let value = rng.pick(ROW_TEXTS);
                 if value != start.artists[i] {
-                    cases.push((vec![Op::TypeRow(row.clone(), value.into())], Target::Row(i), value.into()));
+                    cases.push((
+                        vec![Op::TypeRow(row.clone(), value.into())],
+                        Target::Row(i),
+                        value.into(),
+                    ));
                 }
             }
         }
@@ -861,7 +1077,9 @@ fn i2_edit_changes_only_its_own_value() {
             let (frame, row) = match edited_target {
                 Target::Field(f) => (f.frame(), None),
                 Target::Row(i) => ("TPE1", Some(i)),
-                Target::NewRow | Target::Removal(_) => unreachable!("only fields and rows are edited here"),
+                Target::NewRow | Target::Removal(_) => {
+                    unreachable!("only fields and rows are edited here")
+                }
             };
             let edited = run(&[&fx], &ops, true);
             report.cases += 1;
@@ -870,26 +1088,44 @@ fn i2_edit_changes_only_its_own_value() {
             let (c, e) = (&control.files[0], &edited.files[0]);
             if let Some(message) = &edited.rejected {
                 report.fail(key("command rejected"), || message.clone());
-            }
-            let (cq, eq) = (other_questions(&c.questions, frame, row), other_questions(&e.questions, frame, row));
-            if cq != eq {
-                report.fail(key("questions about other values"), || format!("{eq:?} instead of {cq:?} after {}", seq()));
-            }
-            if e.plan != "write" {
-                report.fail(key("edit is not saved"), || format!("plan {} after {}", e.plan, seq()));
                 continue;
             }
-            let (cf, ef) = (frames_without(&c.bytes, frame), frames_without(&e.bytes, frame));
+            let (cq, eq) = (
+                other_questions(&c.questions, frame, row),
+                other_questions(&e.questions, frame, row),
+            );
+            if cq != eq {
+                report.fail(key("questions about other values"), || {
+                    format!("{eq:?} instead of {cq:?} after {}", seq())
+                });
+            }
+            if e.plan != "write" {
+                report.fail(key("edit is not saved"), || {
+                    format!("plan {} after {}", e.plan, seq())
+                });
+                continue;
+            }
+            let (cf, ef) = (
+                frames_without(&c.bytes, frame),
+                frames_without(&e.bytes, frame),
+            );
             if cf != ef {
                 let missing: Vec<_> = cf.iter().filter(|f| !ef.contains(f)).collect();
                 let extra: Vec<_> = ef.iter().filter(|f| !cf.contains(f)).collect();
-                report.fail(key("other frames"), || format!("expected {missing:?}, written {extra:?} after {}", seq()));
+                report.fail(key("other frames"), || {
+                    format!("expected {missing:?}, written {extra:?} after {}", seq())
+                });
             }
             let (cr, er) = (&control.reread[0], &edited.reread[0]);
             for f in Field::ALL {
                 if f.frame() != frame && field_value(cr, f) != field_value(er, f) {
                     report.fail(key("other fields"), || {
-                        format!("{f:?} reads {:?} instead of {:?} after {}", field_value(er, f), field_value(cr, f), seq())
+                        format!(
+                            "{f:?} reads {:?} instead of {:?} after {}",
+                            field_value(er, f),
+                            field_value(cr, f),
+                            seq()
+                        )
                     });
                 }
             }
@@ -902,10 +1138,19 @@ fn i2_edit_changes_only_its_own_value() {
                         });
                     }
                     if cr.artists != er.artists {
-                        report.fail(key("artists"), || format!("{:?} instead of {:?} after {}", er.artists, cr.artists, seq()));
+                        report.fail(key("artists"), || {
+                            format!(
+                                "{:?} instead of {:?} after {}",
+                                er.artists,
+                                cr.artists,
+                                seq()
+                            )
+                        });
                     }
                 }
-                Target::NewRow | Target::Removal(_) => unreachable!("only fields and rows are edited here"),
+                Target::NewRow | Target::Removal(_) => {
+                    unreachable!("only fields and rows are edited here")
+                }
                 Target::Row(i) => {
                     let mut expected = cr.artists.clone();
                     if let Some(slot) = expected.get_mut(i) {
@@ -929,7 +1174,9 @@ fn i2_edit_changes_only_its_own_value() {
 
 #[test]
 fn i3_batch_edit_equals_the_same_edit_in_each_file() {
-    let mut report = Report::new("I3. A batch edit gives each file the same result as the same edit made in that file alone");
+    let mut report = Report::new(
+        "I3. A batch edit gives each file the same result as the same edit made in that file alone",
+    );
     for &(a, b) in GROUPS {
         let (fa, fb) = (fixture(a), fixture(b));
         let (start_a, rows_a) = start(&fa);
@@ -947,28 +1194,49 @@ fn i3_batch_edit_equals_the_same_edit_in_each_file() {
             }
         }
         for f in Field::BATCH {
+            // Typing the shown value back is no edit in a single file, while
+            // «Заменить» with it is; that case is checked separately.
             let value = rng.pick(f.values()).to_string();
-            let single = vec![vec![Op::Type(f, value.clone())], vec![Op::Type(f, value.clone())]];
+            if value == field_value(&start_a, f) || value == field_value(&start_b, f) {
+                continue;
+            }
+            let single = vec![
+                vec![Op::Type(f, value.clone())],
+                vec![Op::Type(f, value.clone())],
+            ];
             cases.push((vec![Op::BatchReplace(f, value)], single));
         }
         for (batch, single) in cases {
             let together = run(&[&fa, &fb], &batch, true);
             report.cases += 1;
             if let Some(message) = &together.rejected {
-                report.fail(format!("{a} + {b} · {} · command rejected", target(&batch)), || message.clone());
+                report.fail(
+                    format!("{a} + {b} · {} · command rejected", target(&batch)),
+                    || message.clone(),
+                );
+                continue;
             }
             for (i, (name, fx)) in [(a, &fa), (b, &fb)].into_iter().enumerate() {
                 let alone = run(&[fx], &single[i], true);
                 let key = |what: &str| format!("{name} in {a} + {b} · {} · {what}", target(&batch));
                 let (s, t) = (&alone.files[0], &together.files[i]);
                 if s.questions != t.questions {
-                    report.fail(key("open questions"), || format!("batch {:?}, alone {:?} after {batch:?}", t.questions, s.questions));
+                    report.fail(key("open questions"), || {
+                        format!(
+                            "batch {:?}, alone {:?} after {batch:?}",
+                            t.questions, s.questions
+                        )
+                    });
                 }
                 if s.plan != t.plan {
-                    report.fail(key("save plan"), || format!("batch {}, alone {} after {batch:?}", t.plan, s.plan));
+                    report.fail(key("save plan"), || {
+                        format!("batch {}, alone {} after {batch:?}", t.plan, s.plan)
+                    });
                 }
                 if s.bytes != t.bytes {
-                    report.fail(key("saved bytes"), || format!("{} after {batch:?}", frame_diff(&s.bytes, &t.bytes)));
+                    report.fail(key("saved bytes"), || {
+                        format!("{} after {batch:?}", frame_diff(&s.bytes, &t.bytes))
+                    });
                 }
             }
         }
@@ -982,7 +1250,9 @@ fn i3_batch_edit_equals_the_same_edit_in_each_file() {
 
 #[test]
 fn i4_saved_file_shows_what_the_form_showed_and_needs_no_second_write() {
-    let mut report = Report::new("I4. The file shows after saving what it showed before saving, and a second save does not rewrite it");
+    let mut report = Report::new(
+        "I4. The file shows after saving what it showed before saving, and a second save does not rewrite it",
+    );
     for fx in fixtures().into_iter().filter(|fx| fx.name != TAG_ALTER) {
         let (_, row_ids) = start(&fx);
         let mut rng = Rng::new(fx.name, 4);
@@ -997,35 +1267,207 @@ fn i4_saved_file_shows_what_the_form_showed_and_needs_no_second_write() {
         for ops in cases {
             let first = run(&[&fx], &ops, true);
             report.cases += 1;
-            let what = if ops.is_empty() { "no edit".to_string() } else { target(&ops) };
+            let what = if ops.is_empty() {
+                "no edit".to_string()
+            } else {
+                target(&ops)
+            };
             let key = |check: &str| format!("{} · {what} · {check}", fx.name);
             let result = &first.files[0];
             if result.plan == "needs decision" {
-                report.fail(key("not saved after answering questions"), || format!("{:?} after {ops:?}", result.questions));
+                report.fail(key("not saved after answering questions"), || {
+                    format!("{:?} after {ops:?}", result.questions)
+                });
                 continue;
             }
             let expected = shown_after_answers(&fx, &ops);
             if result.plan == "write" && first.reread[0] != expected {
                 report.fail(key("shown after saving"), || {
-                    format!("{:?} instead of {expected:?} after {ops:?}", first.reread[0])
+                    format!(
+                        "{:?} instead of {expected:?} after {ops:?}",
+                        first.reread[0]
+                    )
                 });
             }
             let dir = TempTestDir::new("invariants-twice");
             let path = dir.write_file("twice.mp3", &result.bytes);
             let mut ws = Workspace::new();
             let id = ws.add_files(std::slice::from_ref(&path)).added_ids[0];
-            ws.build_snapshot_for_entry(id, None).expect("local test files have snapshots");
+            ws.build_snapshot_for_entry(id, None)
+                .expect("local test files have snapshots");
             let plan = ws.build_save_plan(&[id], &HashSet::new());
             let before = stamp(&path);
             ws.execute_save_plan(&plan, None);
             if !plan.unchanged_ids.contains(&id) || stamp(&path) != before {
                 report.fail(key("second save"), || {
-                    format!("plan {:?}, reasons {:?} after {ops:?}", plan.ready_to_write_ids, plan.not_ready_reasons)
+                    format!(
+                        "plan {:?}, reasons {:?} after {ops:?}",
+                        plan.ready_to_write_ids, plan.not_ready_reasons
+                    )
                 });
             }
         }
     }
     report.finish();
+}
+
+// ---------------------------------------------------------------------------
+// I1 for the batch form: typing that the user took back
+// ---------------------------------------------------------------------------
+
+/// Pairs for the batch form: equal and different values, conflicts, readings
+/// and a protected flag.
+const TYPING_GROUPS: &[(&str, &str)] = &[
+    ("conflicts", "alpha"),
+    ("album-conflict", "alpha"),
+    ("legacy-reading", "legacy-utf8"),
+    ("clean", "alpha"),
+    ("exact-rows", "repeated-rows"),
+    ("tag-alter-flag", "tag-alter-flag"),
+    ("clean", "clean"),
+];
+
+/// What a batch field shows: the common value, or an empty slot when files differ.
+fn group_value(a: &Shown, b: &Shown, field: Option<Field>) -> Vec<String> {
+    match field {
+        Some(f) if field_value(a, f) == field_value(b, f) => vec![field_value(a, f).to_string()],
+        Some(_) => vec![String::new()],
+        None if a.artists == b.artists && !a.artists.is_empty() => a.artists.clone(),
+        None => vec![String::new()],
+    }
+}
+
+#[test]
+fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
+    let mut report = Report::new(
+        "I1. Typing in the batch form that the user took back leaves every file with its own earlier edits only",
+    );
+    for &(a, b) in TYPING_GROUPS {
+        let (fa, fb) = (fixture(a), fixture(b));
+        let (sa, sb) = (start_of(&fa), start_of(&fb));
+        let same_artists = sa.artists == sb.artists && !sa.artists.is_empty();
+        for seed in 0..SEQUENCES_PER_FILE {
+            let mut rng = Rng::new(&format!("{a}+{b}"), seed);
+            // Earlier edits of single files, which «Не менять» must keep.
+            let own: Vec<Vec<Op>> = if rng.coin() {
+                (0..2)
+                    .map(|i| {
+                        vec![Op::Only(
+                            i,
+                            Box::new(Op::Type(Field::Album, format!("Draft {i}"))),
+                        )]
+                    })
+                    .collect()
+            } else {
+                vec![Vec::new(), Vec::new()]
+            };
+            let fields = [
+                None,
+                Some(Field::Album),
+                Some(Field::Year),
+                Some(Field::Disc),
+            ];
+            let field = fields[rng.below(fields.len())];
+            let shown = group_value(&sa, &sb, field);
+            let row = rng.below(shown.len());
+            let type_op = |text: String| match field {
+                None if same_artists => Op::BatchTypeRow(row, text),
+                _ => Op::BatchType(field, text),
+            };
+            let mut ops: Vec<Op> = own.iter().flatten().cloned().collect();
+            for _ in 0..1 + rng.below(3) {
+                let text = match field {
+                    Some(f) => rng.pick(f.drafts()),
+                    None => rng.pick(ROW_TEXTS),
+                };
+                ops.push(type_op(text.to_string()));
+            }
+            ops.push(if rng.coin() {
+                type_op(shown[row].clone())
+            } else {
+                Op::BatchMode(field, Mode::Keep)
+            });
+            let edited = run(&[&fa, &fb], &ops, false);
+            report.cases += 1;
+            if let Some(message) = &edited.rejected {
+                report.fail(
+                    format!("{a} + {b} · {} · command rejected", field_name(field)),
+                    || message.clone(),
+                );
+                continue;
+            }
+            for (i, fx) in [&fa, &fb].into_iter().enumerate() {
+                let alone: Vec<Op> = own[i]
+                    .iter()
+                    .map(|op| match op {
+                        Op::Only(_, op) => Op::Only(0, op.clone()),
+                        other => other.clone(),
+                    })
+                    .collect();
+                let control = run(&[fx], &alone, false);
+                let file = format!("{} in {a} + {b}", fx.name);
+                compare_untouched(
+                    &mut report,
+                    &file,
+                    &ops,
+                    &control.files[0],
+                    &edited.files[i],
+                );
+            }
+        }
+    }
+    report.finish();
+}
+
+#[test]
+fn explicit_batch_buttons_are_edits_even_with_the_shown_value() {
+    let (e, f) = (fixture("album-conflict"), fixture("alpha"));
+    let album = Some(Field::Album);
+
+    // Typed and taken back: no edit, the conflict stays and nothing is written.
+    let typed = run(
+        &[&e, &f],
+        &[
+            Op::BatchType(album, "Alpha1".into()),
+            Op::BatchType(album, "Alpha".into()),
+        ],
+        false,
+    );
+    assert_eq!(typed.rejected, None);
+    assert_eq!(typed.files[0].plan, "needs decision");
+    assert_eq!(typed.files[0].bytes, e.bytes);
+
+    // «Заменить» with the shown text is a manual edit: it resolves the conflict.
+    let replaced = run(
+        &[&e, &f],
+        &[
+            Op::BatchMode(album, Mode::Replace),
+            Op::BatchType(album, "Alpha".into()),
+        ],
+        false,
+    );
+    assert_eq!(replaced.rejected, None);
+    assert_eq!(replaced.files[0].plan, "write");
+    let albums: Vec<Frame> = frames(&replaced.files[0].bytes)
+        .into_iter()
+        .filter(|f| f.id == "TALB")
+        .collect();
+    assert_eq!(
+        albums,
+        [Frame {
+            id: "TALB".into(),
+            flags: [0, 0],
+            content: Content::Text(vec!["Alpha".into()])
+        }]
+    );
+
+    // «Очистить» removes the album from both files.
+    let cleared = run(&[&e, &f], &[Op::BatchMode(album, Mode::Clear)], false);
+    assert_eq!(cleared.rejected, None);
+    for file in &cleared.files {
+        assert_eq!(file.plan, "write");
+        assert!(frames(&file.bytes).iter().all(|f| f.id != "TALB"));
+    }
 }
 
 /// The form after the edits and after answering every question, before saving.
