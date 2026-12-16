@@ -1506,6 +1506,45 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
     report.finish();
 }
 
+#[test]
+fn blank_batch_typing_changes_no_file() {
+    let mut report = Report::new(
+        "R3, R5. Erasing a batch field or typing only spaces changes no file: only «Очистить» clears",
+    );
+    for &(a, b) in TYPING_GROUPS {
+        let (fa, fb) = (fixture(a), fixture(b));
+        let controls = [run(&[&fa], &[], false), run(&[&fb], &[], false)];
+        for field in Field::BATCH {
+            for blank in ["", "  ", "\t"] {
+                let typed = Op::BatchType(Some(field), "Alpha1".into());
+                let erased = Op::BatchType(Some(field), blank.into());
+                for ops in [vec![erased.clone()], vec![typed, erased]] {
+                    let edited = run(&[&fa, &fb], &ops, false);
+                    report.cases += 1;
+                    if let Some(message) = &edited.rejected {
+                        report.fail(
+                            format!("{a} + {b} · {} · command rejected", target(&ops)),
+                            || message.clone(),
+                        );
+                        continue;
+                    }
+                    for (i, name) in [a, b].iter().enumerate() {
+                        let file = format!("{name} in {a} + {b}");
+                        compare_untouched(
+                            &mut report,
+                            &file,
+                            &ops,
+                            &controls[i].files[0],
+                            &edited.files[i],
+                        );
+                    }
+                }
+            }
+        }
+    }
+    report.finish();
+}
+
 /// The form of one file after `ops`, before answering any question.
 fn shown_with(fx: &Fixture, ops: &[Op]) -> Shown {
     let dir = TempTestDir::new("invariants-shown");
