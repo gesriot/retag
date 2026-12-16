@@ -832,8 +832,8 @@ fn replaced_by_text_edit(id: &str, content: &ParsedFrameContent, edits: &ManualE
         "TPE1" => edits.artists.is_changed(),
         "TRCK" => edits.track.is_changed(),
         "TPOS" => edits.disc.is_changed(),
-        "TDRC" | "TYER" => matches!(edits.year, FieldEdit::Clear) || edits.year_keep_only,
-        "TDAT" | "TIME" => matches!(edits.year, FieldEdit::Clear) || edits.year_keep_only,
+        "TDRC" | "TYER" => edits.year_is_cleared() || edits.year_keep_only,
+        "TDAT" | "TIME" => edits.year_is_cleared() || edits.year_keep_only,
         "TCON" | "TCOM" => edits.extra_edits.get(id).is_some_and(FieldEdit::is_changed),
         "APIC" => {
             matches!(content, ParsedFrameContent::Picture { picture_type: 3, .. })
@@ -1404,6 +1404,15 @@ pub fn analyze_and_plan(
         || (artists_from_id3v1 && s.origin.kind.is_id3v1())));
     artists = project_list("TPE1", artists, artist_source.map(|s| (&s.origin, s.raw_parts.as_slice())),
         None, artist_split.then_some(artists_status), edits, decisions, &mut list_views, &mut pending_encodings, &mut decision_items);
+    if !artist_cands.iter().any(|candidate| candidate.status_flags.read_only)
+        && let Some(edit) = edits.list_edits.get("TPE1")
+        && conflicts.iter().any(|conflict| {
+            conflict.frame_id == "TPE1" && edit.replaces_conflict(&list_views["TPE1"], &conflict.fingerprint)
+        })
+    {
+        conflicts.retain(|conflict| conflict.frame_id != "TPE1");
+        decision_items.retain(|issue| issue.id != "conflict:TPE1");
+    }
 
     let (checked_flags, checked_position) = if edits.artists.is_changed() {
         review_text_edit("TPE1", "Исполнитель", &artist_cands, decisions, &mut conflicts, &mut decision_items)

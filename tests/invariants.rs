@@ -306,16 +306,13 @@ struct Shown {
     artists: Vec<String>,
 }
 
-/// The only code that knows how the current edit API is called.
+/// The only code that knows how the edit API is called.
 mod driver {
-    use super::{Field, Op};
-    use retag::model::FieldEdit;
-    use retag::workspace::{
-        BatchArtistRowChange, BatchArtistTarget, BatchEditRequest, BatchFieldAction, Workspace,
-    };
+    use super::{Field, Mode, Op};
+    use retag::form::{FieldMode, FormCommand, FormField, FormView};
+    use retag::workspace::Workspace;
 
     pub const ARTISTS: &str = "TPE1";
-    const NEW_ROW: &str = "new-000000000001";
 
     pub fn row_ids(ws: &Workspace, id: u64) -> Vec<String> {
         ws.entry(id)
@@ -324,98 +321,182 @@ mod driver {
             .unwrap_or_default()
     }
 
-    /// Applies one edit to every file in `ids`, the way the GUI sends it.
-    pub fn apply(ws: &mut Workspace, ids: &[u64], op: &Op) -> Result<(), String> {
-        match op {
-            Op::Only(index, op) => return apply(ws, &ids[*index..=*index], op),
-            // The batch form decides in JavaScript whether typing is an edit;
-            // the core has no command for it yet.
-            Op::BatchType(_, text) => {
-                return Err(format!(
-                    "typing {text:?} into a batch field needs the form commands of docs/edit-model.md"
-                ));
-            }
-            Op::BatchMode(_, mode) => {
-                return Err(format!(
-                    "the {mode:?} button needs the form commands of docs/edit-model.md"
-                ));
-            }
-            Op::BatchTypeRow(index, value) => {
-                let targets: Vec<_> = ids
-                    .iter()
-                    .map(|&id| BatchArtistTarget {
-                        id,
-                        token: ws
-                            .entry(id)
-                            .and_then(|e| e.batch_artist_token())
-                            .unwrap_or_default(),
-                    })
-                    .collect();
-                let change = BatchArtistRowChange {
-                    index: *index,
-                    value: Some(value.clone()),
-                };
-                return ws.apply_batch_artist_rows(&targets, &[change], &[]);
-            }
-            Op::BatchReplace(field, value) => {
-                let mut req = BatchEditRequest::default();
-                let action = BatchFieldAction::Replace(value.clone());
-                match field {
-                    Field::Album => req.album = action,
-                    Field::Year => req.year = action,
-                    Field::Disc => req.disc = action,
-                    Field::Title | Field::Track => return Err("not a batch field".into()),
-                }
-                return ws.apply_batch_edit_checked(ids, &req);
-            }
-            _ => {}
+    fn form_field(field: Option<Field>) -> FormField {
+        match field {
+            Some(Field::Title) => FormField::Title,
+            Some(Field::Album) => FormField::Album,
+            Some(Field::Year) => FormField::Year,
+            Some(Field::Track) => FormField::Track,
+            Some(Field::Disc) => FormField::Disc,
+            None => FormField::Artists,
         }
-        for &id in ids {
-            match op {
-                Op::Type(field, value) => type_field(ws, id, *field, value),
-                Op::Revert(field) => ws.revert_basic_field_edit(id, field.frame()),
-                Op::TypeRow(row, value) => ws.edit_list_row(id, ARTISTS, row, Some(value.clone())),
-                Op::AddRow(value) => ws.edit_list_row(id, ARTISTS, NEW_ROW, Some(value.clone())),
-                Op::DropAddedRow => ws.edit_list_row(id, ARTISTS, NEW_ROW, None),
-                Op::RemoveRow(row) => ws.edit_list_row(id, ARTISTS, row, None),
-                Op::RevertArtists => ws.revert_basic_field_edit(id, ARTISTS),
-                Op::BatchTypeRow(..)
-                | Op::BatchReplace(..)
-                | Op::BatchType(..)
-                | Op::BatchMode(..)
-                | Op::Only(..) => {
-                    unreachable!("handled above")
-                }
-            }
-        }
-        Ok(())
     }
 
-    /// Text typed into a field of one file, mapped as `UiCommand::EditSingle` maps it.
-    fn type_field(ws: &mut Workspace, id: u64, field: Field, value: &str) {
-        let value = value.to_string();
-        let edit = |blank: bool| {
-            if blank {
-                FieldEdit::Clear
-            } else {
-                FieldEdit::Set(value.clone())
+    fn field_mode(mode: Mode) -> FieldMode {
+        match mode {
+            Mode::Keep => FieldMode::Keep,
+            Mode::Replace => FieldMode::Replace,
+            Mode::Clear => FieldMode::Clear,
+        }
+    }
+
+    fn send(ws: &mut Workspace, ids: &[u64], command: FormCommand) -> Result<FormView, String> {
+        let token = ws.form_view(ids).token;
+        ws.form_command(ids, &token, command)
+            .map_err(|e| e.to_string())
+    }
+
+    fn slot(ws: &Workspace, ids: &[u64], field: FormField, index: usize) -> Result<String, String> {
+        ws.form_view(ids)
+            .fields
+            .iter()
+            .find(|f| f.field == field)
+            .and_then(|f| f.slots.get(index))
+            .map(|s| s.id.clone())
+            .ok_or_else(|| format!("the form has no slot {index} in {field:?}"))
+    }
+
+    fn added_slot(view: &FormView) -> Option<String> {
+        view.fields
+            .iter()
+            .find(|f| f.field == FormField::Artists)?
+            .slots
+            .iter()
+            .find(|s| s.id.starts_with("new-"))
+            .map(|s| s.id.clone())
+    }
+
+    fn input(
+        ws: &mut Workspace,
+        ids: &[u64],
+        field: FormField,
+        slot: String,
+        text: &str,
+    ) -> Result<(), String> {
+        send(
+            ws,
+            ids,
+            FormCommand::Input {
+                field,
+                slot,
+                text: text.to_string(),
+            },
+        )
+        .map(drop)
+    }
+
+    /// Applies one edit the way the GUI sends it.
+    pub fn apply(ws: &mut Workspace, ids: &[u64], op: &Op) -> Result<(), String> {
+        match op {
+            Op::Only(index, op) => apply(ws, &ids[*index..=*index], op),
+            Op::BatchType(field, text) => {
+                let field = form_field(*field);
+                let slot = slot(ws, ids, field, 0)?;
+                input(ws, ids, field, slot, text)
             }
-        };
-        let empty = value.is_empty();
-        let blank = value.trim().is_empty();
-        ws.edit_single_field(id, |e| match field {
-            Field::Title => e.title = edit(empty),
-            Field::Album => e.album = edit(empty),
-            Field::Year => {
-                e.year_keep_only = false;
-                e.year = edit(blank);
+            Op::BatchTypeRow(index, text) => {
+                let slot = slot(ws, ids, FormField::Artists, *index)?;
+                input(ws, ids, FormField::Artists, slot, text)
             }
-            Field::Track => {
-                e.auto_track = None;
-                e.track = edit(blank);
+            Op::BatchMode(field, mode) => {
+                let command = FormCommand::SetMode {
+                    field: form_field(*field),
+                    mode: field_mode(*mode),
+                };
+                send(ws, ids, command).map(drop)
             }
-            Field::Disc => e.disc = edit(blank),
-        });
+            Op::BatchReplace(field, text) => {
+                let field = form_field(Some(*field));
+                send(
+                    ws,
+                    ids,
+                    FormCommand::SetMode {
+                        field,
+                        mode: FieldMode::Replace,
+                    },
+                )?;
+                let slot = slot(ws, ids, field, 0)?;
+                input(ws, ids, field, slot, text)
+            }
+            _ => {
+                for &id in ids {
+                    apply_single(ws, id, op)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn apply_single(ws: &mut Workspace, id: u64, op: &Op) -> Result<(), String> {
+        let ids = [id];
+        match op {
+            Op::Type(field, text) => {
+                let field = form_field(Some(*field));
+                let slot = slot(ws, &ids, field, 0)?;
+                input(ws, &ids, field, slot, text)
+            }
+            Op::Revert(field) => {
+                let command = FormCommand::SetMode {
+                    field: form_field(Some(*field)),
+                    mode: FieldMode::Keep,
+                };
+                send(ws, &ids, command).map(drop)
+            }
+            Op::TypeRow(row, text) => input(ws, &ids, FormField::Artists, row.clone(), text),
+            Op::AddRow(text) => {
+                let slot = match added_slot(&ws.form_view(&ids)) {
+                    Some(slot) => slot,
+                    None => {
+                        let view = send(
+                            ws,
+                            &ids,
+                            FormCommand::AddRow {
+                                field: FormField::Artists,
+                            },
+                        )?;
+                        added_slot(&view).ok_or("AddRow made no new-… slot")?
+                    }
+                };
+                input(ws, &ids, FormField::Artists, slot, text)
+            }
+            Op::DropAddedRow => match added_slot(&ws.form_view(&ids)) {
+                Some(slot) => send(
+                    ws,
+                    &ids,
+                    FormCommand::RemoveRow {
+                        field: FormField::Artists,
+                        slot,
+                    },
+                )
+                .map(drop),
+                None => Ok(()),
+            },
+            Op::RemoveRow(row) => send(
+                ws,
+                &ids,
+                FormCommand::RemoveRow {
+                    field: FormField::Artists,
+                    slot: row.clone(),
+                },
+            )
+            .map(drop),
+            Op::RevertArtists => send(
+                ws,
+                &ids,
+                FormCommand::SetMode {
+                    field: FormField::Artists,
+                    mode: FieldMode::Keep,
+                },
+            )
+            .map(drop),
+            Op::Only(..)
+            | Op::BatchType(..)
+            | Op::BatchTypeRow(..)
+            | Op::BatchMode(..)
+            | Op::BatchReplace(..) => {
+                unreachable!("batch edits are handled in apply")
+            }
+        }
     }
 
     /// Answers every open question the same way in the edited and the control copy.
@@ -1344,8 +1425,6 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
     );
     for &(a, b) in TYPING_GROUPS {
         let (fa, fb) = (fixture(a), fixture(b));
-        let (sa, sb) = (start_of(&fa), start_of(&fb));
-        let same_artists = sa.artists == sb.artists && !sa.artists.is_empty();
         for seed in 0..SEQUENCES_PER_FILE {
             let mut rng = Rng::new(&format!("{a}+{b}"), seed);
             // Earlier edits of single files, which «Не менять» must keep.
@@ -1368,6 +1447,21 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
                 Some(Field::Disc),
             ];
             let field = fields[rng.below(fields.len())];
+            // Each file alone, with only its own earlier edits.
+            let alone: Vec<Vec<Op>> = own
+                .iter()
+                .map(|ops| {
+                    ops.iter()
+                        .map(|op| match op {
+                            Op::Only(_, op) => Op::Only(0, op.clone()),
+                            other => other.clone(),
+                        })
+                        .collect()
+                })
+                .collect();
+            // The batch field shows the files with those edits applied.
+            let (sa, sb) = (shown_with(&fa, &alone[0]), shown_with(&fb, &alone[1]));
+            let same_artists = sa.artists == sb.artists && !sa.artists.is_empty();
             let shown = group_value(&sa, &sb, field);
             let row = rng.below(shown.len());
             let type_op = |text: String| match field {
@@ -1397,14 +1491,7 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
                 continue;
             }
             for (i, fx) in [&fa, &fb].into_iter().enumerate() {
-                let alone: Vec<Op> = own[i]
-                    .iter()
-                    .map(|op| match op {
-                        Op::Only(_, op) => Op::Only(0, op.clone()),
-                        other => other.clone(),
-                    })
-                    .collect();
-                let control = run(&[fx], &alone, false);
+                let control = run(&[fx], &alone[i], false);
                 let file = format!("{} in {a} + {b}", fx.name);
                 compare_untouched(
                     &mut report,
@@ -1417,6 +1504,18 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
         }
     }
     report.finish();
+}
+
+/// The form of one file after `ops`, before answering any question.
+fn shown_with(fx: &Fixture, ops: &[Op]) -> Shown {
+    let dir = TempTestDir::new("invariants-shown");
+    let path = dir.write_file("shown.mp3", &fx.bytes);
+    let mut ws = Workspace::new();
+    let ids = ws.add_files(&[path]).added_ids;
+    for op in ops {
+        driver::apply(&mut ws, &ids, op).expect("edits of a single file are accepted");
+    }
+    shown(ws.entry(ids[0]).expect("added"))
 }
 
 #[test]

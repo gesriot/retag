@@ -745,6 +745,11 @@ pub struct ManualEdits {
 }
 
 impl ManualEdits {
+    pub(crate) fn year_is_cleared(&self) -> bool {
+        matches!(self.year, FieldEdit::Clear)
+            || matches!(&self.year, FieldEdit::Set(text) if text.trim().is_empty())
+    }
+
     pub fn has_any(&self) -> bool {
         self.year.is_changed() || self.year_keep_only || self.has_non_date_edits()
     }

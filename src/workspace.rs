@@ -8,6 +8,7 @@ use crate::analyzer::{
     lang_text_key, original_lang_text, original_scalar_input, slash_source_encoding_id,
 };
 use crate::encoding::{LegacyEncoding, bytes_to_hex, sha256_hex};
+use crate::form::{FormField, FormState};
 use crate::fs_macos::{
     FileIdentity, FileSnapshot, FsRestriction, ReplaceError, ScanReportItem, check_file_allowed,
     compute_file_snapshot, has_mp3_extension, lstat_no_materialize, next_op_seq,
@@ -26,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::AtomicBool;
 
 pub const MAX_WORKSPACE_FILES: usize = 1_000;
@@ -484,6 +485,43 @@ pub struct Workspace {
     pub entries: Vec<FileEntry>,
     pub sort_mode: SortMode,
     next_id: u64,
+    pub(crate) form: Mutex<FormState>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DraftReset {
+    Basic,
+    WholeList,
+    ListRows,
+    Extra,
+    Split,
+    ReviewSplit,
+    Transfer,
+}
+
+pub(crate) fn basic_flag_exclusions(key: &str) -> [String; 3] {
+    [
+        format!("readonly:{key}"),
+        format!("flag_tap:basic:{key}"),
+        format!("flag_fap:basic:{key}"),
+    ]
+}
+
+#[derive(Default)]
+pub(crate) struct DraftEffects<'a> {
+    resets: Vec<(&'a str, DraftReset)>,
+    clear_failed_operation: bool,
+    artist_layout_changed: bool,
+}
+
+impl<'a> DraftEffects<'a> {
+    pub(crate) fn reset(&mut self, key: &'a str, reset: DraftReset) {
+        self.resets.push((key, reset));
+    }
+
+    pub(crate) fn clear_failed_operation(&mut self) {
+        self.clear_failed_operation = true;
+    }
 }
 
 impl Default for Workspace {
@@ -708,6 +746,7 @@ impl Workspace {
             entries: Vec::new(),
             sort_mode: SortMode::Manual,
             next_id: 1,
+            form: Mutex::default(),
         }
     }
 
@@ -1094,21 +1133,60 @@ impl Workspace {
         ids.iter().any(|&id| self.is_saving(id))
     }
 
-    fn clear_basic_flag_exclusions(e: &mut FileEntry, fid: &str) {
-        e.decisions
-            .explicit_exclusions
-            .remove(&format!("readonly:{fid}"));
-        e.decisions
-            .explicit_exclusions
-            .remove(&format!("flag_tap:basic:{fid}"));
-        e.decisions
-            .explicit_exclusions
-            .remove(&format!("flag_fap:basic:{fid}"));
-    }
-
-    fn clear_split_draft(entry: &mut FileEntry, frame_id: &str) {
-        entry.decisions.slash_splits.remove(frame_id);
-        entry.reload_mismatches.retain(|issue| issue.id != format!("reload_split:{frame_id}"));
+    /// Commit a user edit or decision, including the effects shared by the old and new forms.
+    pub(crate) fn change_draft<'a>(
+        &mut self,
+        id: u64,
+        apply: impl FnOnce(&mut FileEntry, &mut DraftEffects<'a>) -> bool,
+    ) {
+        let watch_source = self.form.get_mut().unwrap().contains(id);
+        let Some(entry) = self.entry_mut(id) else { return };
+        if matches!(entry.last_op, LastOperation::Saving) { return; }
+        let previous_decisions = watch_source.then(|| entry.decisions.clone());
+        let mut effects = DraftEffects::default();
+        if !apply(entry, &mut effects) { return; }
+        for (key, reset) in effects.resets {
+            if matches!(reset, DraftReset::Basic | DraftReset::WholeList | DraftReset::ListRows) {
+                for exclusion in basic_flag_exclusions(key) {
+                    entry.decisions.explicit_exclusions.remove(&exclusion);
+                }
+            }
+            if matches!(reset, DraftReset::WholeList) {
+                entry.edits.list_edits.remove(key);
+            }
+            if matches!(reset, DraftReset::WholeList | DraftReset::Extra | DraftReset::Split) {
+                entry.decisions.slash_splits.remove(key);
+            }
+            if matches!(reset, DraftReset::WholeList | DraftReset::Extra | DraftReset::Split | DraftReset::ReviewSplit) {
+                entry.reload_mismatches.retain(|issue| issue.id != format!("reload_split:{key}"));
+            }
+            if matches!(reset, DraftReset::ListRows | DraftReset::Extra | DraftReset::Transfer) {
+                entry.decisions.extra_transfer.remove(key);
+            }
+            if matches!(reset, DraftReset::ListRows | DraftReset::Extra) {
+                entry.decisions.explicit_exclusions.remove(&format!("readonly:extra:{key}"));
+            }
+        }
+        entry.draft_version = entry.draft_version.saturating_add(1);
+        entry.last_edit_seq = next_op_seq();
+        if effects.clear_failed_operation
+            && matches!(entry.last_op, LastOperation::WriteError(_) | LastOperation::Skipped(_))
+        {
+            entry.last_op = LastOperation::None;
+        }
+        let source_changed = effects.artist_layout_changed || previous_decisions.is_some_and(|previous| {
+            previous != entry.decisions && entry.scanned.as_ref().is_some_and(|scan| {
+                let source = |decisions| {
+                    analyze_and_plan(scan, &ManualEdits::default(), decisions)
+                        .0.list_views.remove("TPE1").map(|view| view.source)
+                };
+                source(&previous) != source(&entry.decisions)
+            })
+        });
+        self.reanalyze(id);
+        if watch_source && source_changed {
+            self.form.get_mut().unwrap().invalidate();
+        }
     }
 
     /// Change one displayed row or remove it. New empty controls have no disk identity.
@@ -1162,109 +1240,98 @@ impl Workspace {
                 return;
             }
         }
-        Self::store_list_draft(entry, key, draft);
-        self.reanalyze(id);
+        self.store_list_draft(id, key, draft);
     }
 
-    fn store_list_draft(entry: &mut FileEntry, key: &str, draft: crate::list_edit::ListEdit) {
-        if draft.is_empty() { entry.edits.list_edits.remove(key); }
-        else { entry.edits.list_edits.insert(key.into(), draft); }
-        Self::clear_basic_flag_exclusions(entry, key);
-        entry.decisions.extra_transfer.remove(key);
-        entry.decisions.explicit_exclusions.remove(&format!("readonly:extra:{key}"));
-        entry.draft_version = entry.draft_version.saturating_add(1);
-        entry.last_edit_seq = next_op_seq();
-        if matches!(entry.last_op, LastOperation::WriteError(_) | LastOperation::Skipped(_)) {
-            entry.last_op = LastOperation::None;
-        }
+    fn store_list_draft(&mut self, id: u64, key: &str, draft: crate::list_edit::ListEdit) {
+        self.change_draft(id, |entry, effects| {
+            Self::set_list_draft(&mut entry.edits, key, draft);
+            effects.reset(key, DraftReset::ListRows);
+            effects.clear_failed_operation();
+            true
+        });
+    }
+
+    pub(crate) fn set_list_draft(edits: &mut ManualEdits, key: &str, draft: crate::list_edit::ListEdit) {
+        if draft.is_empty() { edits.list_edits.remove(key); }
+        else { edits.list_edits.insert(key.into(), draft); }
     }
 
     pub fn resolve_list_rows(&mut self, id: u64, key: &str, append: bool, token: &str) {
-        let Some(entry) = self.entry_mut(id) else { return };
-        if entry.externally_modified || matches!(entry.last_op, LastOperation::Saving)
-            || entry.reload_issue_review_token(&format!("list_rows:{key}")).as_deref() != Some(token)
-        { return; }
-        let Some(view) = entry.analysis.as_ref().and_then(|a| a.list_views.get(key)) else { return };
-        if entry.reload_split_review_token(key).is_some() {
-            return;
-        }
-        if let Some(edit) = entry.edits.list_edits.get_mut(key) {
-            edit.resolve_unmatched(&view.unmatched, append);
-            if edit.is_empty() { entry.edits.list_edits.remove(key); }
-        }
-        entry.draft_version = entry.draft_version.saturating_add(1);
-        entry.last_edit_seq = next_op_seq();
-        self.reanalyze(id);
+        self.change_draft(id, |entry, effects| {
+            if entry.externally_modified
+                || entry.reload_issue_review_token(&format!("list_rows:{key}")).as_deref() != Some(token)
+                || entry.reload_split_review_token(key).is_some()
+            {
+                return false;
+            }
+            let Some(view) = entry.analysis.as_ref().and_then(|a| a.list_views.get(key)) else { return false };
+            if let Some(edit) = entry.edits.list_edits.get_mut(key) {
+                edit.resolve_unmatched(&view.unmatched, append);
+                if edit.is_empty() { entry.edits.list_edits.remove(key); }
+                effects.artist_layout_changed = key == "TPE1";
+            }
+            true
+        });
     }
 
     pub fn edit_single_field(&mut self, id: u64, apply: impl FnOnce(&mut ManualEdits)) {
-        if let Some(e) = self.entry_mut(id) {
-            if matches!(e.last_op, LastOperation::Saving) {
-                return;
+        self.change_draft(id, |entry, effects| {
+            let before = entry.edits.clone();
+            apply(&mut entry.edits);
+            let edits = &mut entry.edits;
+            if edits.artists != before.artists {
+                effects.reset("TPE1", DraftReset::WholeList);
             }
-            let before = e.edits.clone();
-            apply(&mut e.edits);
-            // Re-editing a field after previously excluding its status-flag decision invalidates that decision!
-            if e.edits.title != before.title {
-                Self::clear_basic_flag_exclusions(e, "TIT2");
+            if edits.front_cover != before.front_cover {
+                effects.reset("APIC_FRONT", DraftReset::Basic);
             }
-            if e.edits.artists != before.artists {
-                e.edits.list_edits.remove("TPE1");
-                Self::clear_basic_flag_exclusions(e, "TPE1");
-                Self::clear_split_draft(e, "TPE1");
+            if edits.track != before.track {
+                edits.auto_track = None;
             }
-            if e.edits.album != before.album {
-                Self::clear_basic_flag_exclusions(e, "TALB");
-            }
-            if e.edits.year != before.year || e.edits.year_keep_only != before.year_keep_only {
-                Self::clear_basic_flag_exclusions(e, "TDRC");
-            }
-            if e.edits.track != before.track {
-                e.edits.auto_track = None;
-            }
-            if e.edits.track != before.track || e.edits.auto_track != before.auto_track {
-                Self::clear_basic_flag_exclusions(e, "TRCK");
-            }
-            if e.edits.disc != before.disc {
-                Self::clear_basic_flag_exclusions(e, "TPOS");
-            }
-            if e.edits.front_cover != before.front_cover {
-                Self::clear_basic_flag_exclusions(e, "APIC_FRONT");
-            }
-            for (key, previous, current) in [
-                ("TIT2", &before.title, &mut e.edits.title),
-                ("TALB", &before.album, &mut e.edits.album),
-                ("TRCK", &before.track, &mut e.edits.track),
-                ("TPOS", &before.disc, &mut e.edits.disc),
-            ] {
-                if current != previous {
-                    Self::restore_original_scalar(e.scanned.as_ref(), key, current);
+            let source = entry.scanned.as_ref().filter(|_| FormField::SCALARS.iter().any(|&field| {
+                field.has_edit(&before) && field.scalar(edits) != field.scalar(&before)
+            })).map(|scan| analyze_and_plan(scan, &ManualEdits::default(), &entry.decisions).0);
+            for field in FormField::SCALARS {
+                let changed = field.scalar(edits) != field.scalar(&before);
+                if changed || (field == FormField::Year && edits.year_keep_only != before.year_keep_only)
+                    || (field == FormField::Track && edits.auto_track != before.auto_track)
+                {
+                    effects.reset(field.key(), DraftReset::Basic);
+                }
+                if changed && !(field == FormField::Year && edits.year_keep_only) {
+                    if field.has_edit(&before) && let Some(source) = &source {
+                        Self::restore_scalar(field.scalar_mut(edits), field.shown_scalar(Some(source)));
+                    } else {
+                        // Legacy callers can explicitly set the shown candidate or clear an
+                        // unreadable value. Returning from a draft uses the displayed baseline.
+                        Self::restore_legacy_scalar(entry.scanned.as_ref(), field.key(), field.scalar_mut(edits));
+                    }
                 }
             }
-            if !e.edits.year_keep_only && e.edits.year != before.year {
-                Self::restore_original_scalar(e.scanned.as_ref(), "TDRC", &mut e.edits.year);
-            }
-            e.draft_version = e.draft_version.saturating_add(1);
-            e.last_edit_seq = next_op_seq();
-            if matches!(e.last_op, LastOperation::WriteError(_) | LastOperation::Skipped(_)) {
-                e.last_op = LastOperation::None;
-            }
-        }
-        self.reanalyze(id);
+            effects.clear_failed_operation();
+            true
+        });
     }
 
-    fn restore_original_scalar(scanned: Option<&ScannedFile>, key: &str, edit: &mut FieldEdit<String>) {
+    fn restore_scalar(edit: &mut FieldEdit<String>, baseline: &str) {
         let entered = match edit {
             FieldEdit::Clear => "",
             FieldEdit::Set(value) => value.as_str(),
             FieldEdit::Unchanged => return,
         };
-        if scanned.and_then(|scan| original_scalar_input(scan, key)).as_deref() == Some(entered) {
+        if entered == baseline {
             *edit = FieldEdit::Unchanged;
         }
     }
 
-    fn clear_basic_edit(edits: &mut ManualEdits, fid: &str) {
+    fn restore_legacy_scalar(scanned: Option<&ScannedFile>, key: &str, edit: &mut FieldEdit<String>) {
+        if let Some(baseline) = scanned.and_then(|scan| original_scalar_input(scan, key)) {
+            Self::restore_scalar(edit, &baseline);
+        }
+    }
+
+    pub(crate) fn clear_basic_edit(edits: &mut ManualEdits, fid: &str) {
         edits.list_edits.remove(fid);
         match fid {
             "TIT2" => edits.title = FieldEdit::Unchanged,
@@ -1309,43 +1376,28 @@ impl Workspace {
     /// Explicitly revert a draft edit on a basic field or front cover (e.g. "Оставить исходное значение"
     /// for a read-only frame per T4, preserving the valid original read-only frame intact!).
     pub fn revert_basic_field_edit(&mut self, id: u64, fid: &str) {
-        if let Some(e) = self.entry_mut(id) {
-            if matches!(e.last_op, LastOperation::Saving) {
-                return;
-            }
-            Self::clear_basic_edit(&mut e.edits, fid);
-            Self::clear_split_draft(e, fid);
-            Self::clear_basic_flag_exclusions(e, fid);
-            e.draft_version = e.draft_version.saturating_add(1);
-            e.last_edit_seq = next_op_seq();
-        }
-        self.reanalyze(id);
+        self.change_draft(id, |entry, effects| {
+            Self::clear_basic_edit(&mut entry.edits, fid);
+            effects.reset(fid, DraftReset::Basic);
+            effects.reset(fid, DraftReset::Split);
+            true
+        });
     }
 
     /// Explicitly revert a draft edit on an extra item (preserving the valid original read-only frame!).
     pub fn revert_extra_edit(&mut self, id: u64, logical_key: &str) {
-        if let Some(e) = self.entry_mut(id) {
-            if matches!(e.last_op, LastOperation::Saving) {
-                return;
-            }
-            Self::discard_extra_value_draft(e, logical_key);
-            e.decisions
-                .explicit_exclusions
-                .remove(&format!("readonly:extra:{logical_key}"));
-            e.decisions.extra_transfer.remove(logical_key);
-            e.reload_mismatches
-                .retain(|d| d.id != format!("reload_mismatch:{logical_key}"));
-            e.draft_version = e.draft_version.saturating_add(1);
-            e.last_edit_seq = next_op_seq();
-        }
-        self.reanalyze(id);
+        self.change_draft(id, |entry, effects| {
+            Self::discard_extra_value_draft(entry, logical_key);
+            effects.reset(logical_key, DraftReset::Extra);
+            entry.reload_mismatches.retain(|d| d.id != format!("reload_mismatch:{logical_key}"));
+            true
+        });
     }
 
     fn discard_extra_value_draft(entry: &mut FileEntry, key: &str) {
         entry.edits.extra_edits.remove(key);
         entry.edits.list_edits.remove(key);
         entry.edited_extra_existed_in_source.remove(key);
-        Self::clear_split_draft(entry, key);
     }
 
     fn can_cancel_extra(entry: &FileEntry, key: &str) -> bool {
@@ -1367,42 +1419,41 @@ impl Workspace {
         logical_key: &str,
         apply_as_new: bool,
     ) -> bool {
-        let Some(entry) = self.entry_mut(id) else { return false };
         let issue_id = format!("reload_mismatch:{logical_key}");
-        if entry.externally_modified || matches!(entry.last_op, LastOperation::Saving)
-            || !entry.reload_mismatches.iter().any(|issue| issue.id == issue_id)
-        {
-            return false;
-        }
-        // Approval applies to this scan. A later reload must reconsider the original edit.
-        if !apply_as_new {
-            Self::discard_extra_value_draft(entry, logical_key);
-        }
-        entry.reload_mismatches.retain(|issue| issue.id != issue_id);
-        entry.draft_version = entry.draft_version.saturating_add(1);
-        entry.last_edit_seq = next_op_seq();
-        self.reanalyze(id);
-        true
+        let mut applied = false;
+        self.change_draft(id, |entry, effects| {
+            if entry.externally_modified || !entry.reload_mismatches.iter().any(|issue| issue.id == issue_id) {
+                return false;
+            }
+            // Approval applies to this scan. A later reload must reconsider the original edit.
+            if !apply_as_new {
+                Self::discard_extra_value_draft(entry, logical_key);
+                effects.reset(logical_key, DraftReset::Split);
+            }
+            entry.reload_mismatches.retain(|issue| issue.id != issue_id);
+            applied = true;
+            true
+        });
+        applied
     }
 
     pub fn discard_reviewed_reload_split(&mut self, id: u64, frame_id: &str, token: &str) -> bool {
-        let Some(entry) = self.entry_mut(id) else { return false };
-        if entry.externally_modified || matches!(entry.last_op, LastOperation::Saving)
-            || entry.reload_split_review_token(frame_id).as_deref() != Some(token)
-        {
-            return false;
-        }
-        Self::clear_split_draft(entry, frame_id);
-        if let Some(edit) = entry.edits.list_edits.get_mut(frame_id) {
-            edit.discard_split_parts();
-            if edit.is_empty() {
-                entry.edits.list_edits.remove(frame_id);
+        let mut applied = false;
+        self.change_draft(id, |entry, effects| {
+            if entry.externally_modified || entry.reload_split_review_token(frame_id).as_deref() != Some(token) {
+                return false;
             }
-        }
-        entry.draft_version = entry.draft_version.saturating_add(1);
-        entry.last_edit_seq = next_op_seq();
-        self.reanalyze(id);
-        true
+            effects.reset(frame_id, DraftReset::Split);
+            if let Some(edit) = entry.edits.list_edits.get_mut(frame_id) {
+                edit.discard_split_parts();
+                if edit.is_empty() {
+                    entry.edits.list_edits.remove(frame_id);
+                }
+            }
+            applied = true;
+            true
+        });
+        applied
     }
 
     /// Apply only the rows changed in the common form. Validate the entire group before
@@ -1448,10 +1499,7 @@ impl Workspace {
             prepared.push((target.id, draft));
         }
         for (id, draft) in prepared {
-            if let Some(entry) = self.entry_mut(id) {
-                Self::store_list_draft(entry, KEY, draft);
-            }
-            self.reanalyze(id);
+            self.store_list_draft(id, KEY, draft);
         }
         Ok(())
     }
@@ -1488,106 +1536,50 @@ impl Workspace {
         }
 
         for &id in selected_ids {
-            let mut changed = false;
-            if let Some(e) = self.entry_mut(id) {
-                if e.fs_restriction.is_some() || matches!(e.last_op, LastOperation::Saving) {
-                    continue;
+            self.change_draft(id, |entry, effects| {
+                if entry.fs_restriction.is_some() { return false; }
+                let mut changed = false;
+                for (field, action) in [
+                    (FormField::Album, &req.album),
+                    (FormField::Year, &req.year),
+                    (FormField::Disc, &req.disc),
+                ] {
+                    let edit = match action {
+                        BatchFieldAction::Replace(value) if !value.trim().is_empty() => FieldEdit::Set(value.clone()),
+                        BatchFieldAction::Clear => FieldEdit::Clear,
+                        _ => continue,
+                    };
+                    *field.scalar_mut(&mut entry.edits) = edit;
+                    Self::restore_legacy_scalar(entry.scanned.as_ref(), field.key(), field.scalar_mut(&mut entry.edits));
+                    if field == FormField::Year { entry.edits.year_keep_only = false; }
+                    effects.reset(field.key(), DraftReset::Basic);
+                    changed = true;
                 }
-                match &req.album {
-                    BatchFieldAction::Keep => {}
-                    BatchFieldAction::Replace(v) if !v.trim().is_empty() => {
-                        e.edits.album = FieldEdit::Set(v.clone());
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TALB", &mut e.edits.album);
-                        Self::clear_basic_flag_exclusions(e, "TALB");
-                        changed = true;
+                let artists = match &req.artists {
+                    BatchFieldAction::Replace(values) => {
+                        let values: Vec<_> = values.iter().filter(|s| !s.trim().is_empty()).cloned().collect();
+                        (!values.is_empty()).then_some(FieldEdit::Set(values))
                     }
-                    BatchFieldAction::Replace(_) => {}
-                    BatchFieldAction::Clear => {
-                        e.edits.album = FieldEdit::Clear;
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TALB", &mut e.edits.album);
-                        Self::clear_basic_flag_exclusions(e, "TALB");
-                        changed = true;
-                    }
+                    BatchFieldAction::Clear => Some(FieldEdit::Clear),
+                    BatchFieldAction::Keep => None,
+                };
+                if let Some(edit) = artists {
+                    entry.edits.artists = edit;
+                    effects.reset("TPE1", DraftReset::WholeList);
+                    changed = true;
                 }
-                match &req.year {
-                    BatchFieldAction::Keep => {}
-                    BatchFieldAction::Replace(v) if !v.trim().is_empty() => {
-                        e.edits.year = FieldEdit::Set(v.clone());
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TDRC", &mut e.edits.year);
-                        e.edits.year_keep_only = false;
-                        Self::clear_basic_flag_exclusions(e, "TDRC");
-                        changed = true;
-                    }
-                    BatchFieldAction::Replace(_) => {}
-                    BatchFieldAction::Clear => {
-                        e.edits.year = FieldEdit::Clear;
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TDRC", &mut e.edits.year);
-                        e.edits.year_keep_only = false;
-                        Self::clear_basic_flag_exclusions(e, "TDRC");
-                        changed = true;
-                    }
+                let cover = match &req.front_cover {
+                    BatchFieldAction::Replace(picture) => Some(FieldEdit::Set(picture.clone())),
+                    BatchFieldAction::Clear => Some(FieldEdit::Clear),
+                    BatchFieldAction::Keep => None,
+                };
+                if let Some(edit) = cover {
+                    entry.edits.front_cover = edit;
+                    effects.reset("APIC_FRONT", DraftReset::Basic);
+                    changed = true;
                 }
-                match &req.artists {
-                    BatchFieldAction::Keep => {}
-                    BatchFieldAction::Replace(v) => {
-                        let non_empty: Vec<String> = v
-                            .iter()
-                            .filter(|s| !s.trim().is_empty())
-                            .cloned()
-                            .collect();
-                        if !non_empty.is_empty() {
-                            e.edits.list_edits.remove("TPE1");
-                            e.edits.artists = FieldEdit::Set(non_empty);
-                            Self::clear_basic_flag_exclusions(e, "TPE1");
-                            Self::clear_split_draft(e, "TPE1");
-                            changed = true;
-                        }
-                    }
-                    BatchFieldAction::Clear => {
-                        e.edits.list_edits.remove("TPE1");
-                        e.edits.artists = FieldEdit::Clear;
-                        Self::clear_basic_flag_exclusions(e, "TPE1");
-                        Self::clear_split_draft(e, "TPE1");
-                        changed = true;
-                    }
-                }
-                match &req.disc {
-                    BatchFieldAction::Keep => {}
-                    BatchFieldAction::Replace(v) if !v.trim().is_empty() => {
-                        e.edits.disc = FieldEdit::Set(v.clone());
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TPOS", &mut e.edits.disc);
-                        Self::clear_basic_flag_exclusions(e, "TPOS");
-                        changed = true;
-                    }
-                    BatchFieldAction::Replace(_) => {}
-                    BatchFieldAction::Clear => {
-                        e.edits.disc = FieldEdit::Clear;
-                        Self::restore_original_scalar(e.scanned.as_ref(), "TPOS", &mut e.edits.disc);
-                        Self::clear_basic_flag_exclusions(e, "TPOS");
-                        changed = true;
-                    }
-                }
-                match &req.front_cover {
-                    BatchFieldAction::Keep => {}
-                    BatchFieldAction::Replace(pic) => {
-                        e.edits.front_cover = FieldEdit::Set(pic.clone());
-                        Self::clear_basic_flag_exclusions(e, "APIC_FRONT");
-                        changed = true;
-                    }
-                    BatchFieldAction::Clear => {
-                        e.edits.front_cover = FieldEdit::Clear;
-                        Self::clear_basic_flag_exclusions(e, "APIC_FRONT");
-                        changed = true;
-                    }
-                }
-                if changed {
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
-                }
-            }
-            if changed {
-                self.reanalyze(id);
-            }
+                changed
+            });
         }
 
         if !rejected_fields.is_empty() {
@@ -1714,16 +1706,14 @@ impl Workspace {
             if row.number.is_none() && row.pending.is_none() {
                 continue;
             }
-            if let Some(entry) = self.entry_mut(row.id) {
+            self.change_draft(row.id, |entry, effects| {
                 if let Some(number) = row.number {
                     entry.edits.track = FieldEdit::Set(number);
                 }
                 entry.edits.auto_track = row.pending;
-                Self::clear_basic_flag_exclusions(entry, "TRCK");
-                entry.draft_version = entry.draft_version.saturating_add(1);
-                entry.last_edit_seq = next_op_seq();
-            }
-            self.reanalyze(row.id);
+                effects.reset("TRCK", DraftReset::Basic);
+                true
+            });
         }
         Ok(())
     }
@@ -1752,18 +1742,13 @@ impl Workspace {
                 }
             }
             if !to_apply.is_empty() {
-                if let Some(e) = self.entry_mut(id) {
-                    if matches!(e.last_op, LastOperation::Saving) {
-                        continue;
-                    }
+                self.change_draft(id, |entry, _| {
                     for (item_id, sha, enc) in to_apply {
-                        e.decisions.encodings.insert(item_id, (sha, enc));
+                        entry.decisions.encodings.insert(item_id, (sha, enc));
                         count += 1;
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
-                }
-                self.reanalyze(id);
+                    true
+                });
             }
         }
         count
@@ -1793,14 +1778,12 @@ impl Workspace {
             }
         }
         if !pairs.is_empty() {
-            if let Some(e) = self.entry_mut(file_id) {
+            self.change_draft(file_id, |entry, _| {
                 for (pid, sha) in pairs {
-                    e.decisions.encodings.insert(pid, (sha, enc));
+                    entry.decisions.encodings.insert(pid, (sha, enc));
                 }
-                e.draft_version = e.draft_version.saturating_add(1);
-                e.last_edit_seq = next_op_seq();
-            }
-            self.reanalyze(file_id);
+                true
+            });
         }
     }
 
@@ -1823,18 +1806,16 @@ impl Workspace {
                 }
             }
             if !to_apply.is_empty() {
-                if let Some(e) = self.entry_mut(id) {
+                self.change_draft(id, |entry, _| {
                     for (cid, fp, idx) in to_apply {
                         if cid == "conflict:TDRC" {
-                            e.decisions.date_source_explicit = false;
+                            entry.decisions.date_source_explicit = false;
                         }
-                        e.decisions.conflicts.insert(cid, (fp, idx));
+                        entry.decisions.conflicts.insert(cid, (fp, idx));
                         count += 1;
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
-                }
-                self.reanalyze(id);
+                    true
+                });
             }
         }
         count
@@ -1858,7 +1839,7 @@ impl Workspace {
             })
         });
         if let Some((fp, previous_choice)) = fp_opt {
-            if let Some(e) = self.entry_mut(file_id) {
+            self.change_draft(file_id, |e, effects| {
                 if previous_choice != Some(chosen_index)
                     && let Some(key) = conflict_id.strip_prefix("conflict:")
                     && e.analysis.as_ref().is_some_and(|analysis| {
@@ -1869,7 +1850,7 @@ impl Workspace {
                         })
                     })
                 {
-                    e.decisions.extra_transfer.remove(key);
+                    effects.reset(key, DraftReset::Transfer);
                 }
                 e.decisions
                     .conflicts
@@ -1877,10 +1858,8 @@ impl Workspace {
                 if conflict_id == "conflict:TDRC" {
                     e.decisions.date_source_explicit = explicit;
                 }
-                e.draft_version = e.draft_version.saturating_add(1);
-                e.last_edit_seq = next_op_seq();
-            }
-            self.reanalyze(file_id);
+                true
+            });
         }
     }
 
@@ -1959,28 +1938,24 @@ impl Workspace {
             })
         });
         if let Some((lkey, fp, transferable, req_excl)) = meta {
-            if let Some(e) = self.entry_mut(file_id) {
+            self.change_draft(file_id, |entry, _| {
                 if transferable {
                     if include {
                         // Default state for transferable items is included=true; remove override!
-                        e.decisions.extra_transfer.remove(&lkey);
+                        entry.decisions.extra_transfer.remove(&lkey);
                     } else {
-                        e.decisions.extra_transfer.insert(lkey, (fp, false));
+                        entry.decisions.extra_transfer.insert(lkey, (fp, false));
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
                 } else if req_excl {
                     // For unsupported/alt/flag items: `include == false` means explicitly exclude/remove!
                     if !include {
-                        e.decisions.explicit_exclusions.insert(extra_id.to_string(), fp);
+                        entry.decisions.explicit_exclusions.insert(extra_id.to_string(), fp);
                     } else {
-                        e.decisions.explicit_exclusions.remove(extra_id);
+                        entry.decisions.explicit_exclusions.remove(extra_id);
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
                 }
-            }
-            self.reanalyze(file_id);
+                transferable || req_excl
+            });
         }
     }
 
@@ -2006,7 +1981,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             if !items.is_empty() {
-                if let Some(e) = self.entry_mut(fid) {
+                self.change_draft(fid, |e, _| {
                     for (xid, fp) in items {
                         if exclude {
                             e.decisions.explicit_exclusions.insert(xid, fp);
@@ -2014,10 +1989,8 @@ impl Workspace {
                             e.decisions.explicit_exclusions.remove(&xid);
                         }
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
-                }
-                self.reanalyze(fid);
+                    true
+                });
             }
         }
     }
@@ -2044,7 +2017,7 @@ impl Workspace {
                 })
                 .unwrap_or_default();
             if !items.is_empty() {
-                if let Some(e) = self.entry_mut(fid) {
+                self.change_draft(fid, |e, _| {
                     for (lkey, fp) in items {
                         if include {
                             e.decisions.extra_transfer.remove(&lkey);
@@ -2052,10 +2025,8 @@ impl Workspace {
                             e.decisions.extra_transfer.insert(lkey, (fp, false));
                         }
                     }
-                    e.draft_version = e.draft_version.saturating_add(1);
-                    e.last_edit_seq = next_op_seq();
-                }
-                self.reanalyze(fid);
+                    true
+                });
             }
         }
     }
@@ -2069,7 +2040,7 @@ impl Workspace {
 
     /// Only apply the action to the source and preview that were shown.
     pub fn apply_reviewed_slash_split(&mut self, file_id: u64, frame_id: &str, token: &str) -> Result<(), String> {
-        let entry = self.entry_mut(file_id).ok_or_else(|| "Файл не найден".to_string())?;
+        let entry = self.entry(file_id).ok_or_else(|| "Файл не найден".to_string())?;
         if matches!(entry.last_op, LastOperation::Saving) || entry.externally_modified {
             return Err("Файл изменился – откройте сводку заново".into());
         }
@@ -2080,11 +2051,11 @@ impl Workspace {
             return Err("Разделение по «/» создаёт пустые части – исправьте значение вручную".into());
         }
         let source = source.to_owned();
-        Self::clear_split_draft(entry, frame_id);
-        entry.decisions.slash_splits.insert(frame_id.into(), source);
-        entry.draft_version = entry.draft_version.saturating_add(1);
-        entry.last_edit_seq = next_op_seq();
-        self.reanalyze(file_id);
+        self.change_draft(file_id, |entry, effects| {
+            entry.decisions.slash_splits.insert(frame_id.into(), source);
+            effects.reset(frame_id, DraftReset::ReviewSplit);
+            true
+        });
         Ok(())
     }
 
@@ -2102,10 +2073,7 @@ impl Workspace {
             Some(format!("{frame}:{language}:{description}"))
         });
         let logical_key = normalized_key.as_deref().unwrap_or(logical_key);
-        if let Some(e) = self.entry_mut(file_id) {
-            if matches!(e.last_op, LastOperation::Saving) {
-                return;
-            }
+        self.change_draft(file_id, |e, effects| {
             let mismatch_id = format!("reload_mismatch:{logical_key}");
             let had_mismatch = e.reload_mismatches.iter().any(|d| d.id == mismatch_id);
             let entered = match &edit {
@@ -2121,7 +2089,7 @@ impl Workspace {
                 && !e.edits.extra_edits.contains_key(logical_key)
                 && !e.edits.list_edits.contains_key(logical_key)
             {
-                return;
+                return false;
             }
             let edit = if restores_source || cancels_creation { FieldEdit::Unchanged } else { edit };
             e.edits.list_edits.remove(logical_key);
@@ -2143,18 +2111,11 @@ impl Workspace {
                 e.edits.extra_edits.remove(logical_key);
                 e.edited_extra_existed_in_source.remove(logical_key);
             }
-            // When user edits the value, remove any stale exclusion / read-only exclusion for this key!
-            e.decisions.extra_transfer.remove(logical_key);
-            e.decisions
-                .explicit_exclusions
-                .remove(&format!("readonly:extra:{logical_key}"));
-            // Dismiss reload mismatch for that key if user explicitly edited it
+            effects.reset(logical_key, DraftReset::Extra);
+            // Dismiss reload mismatch for that key if user explicitly edited it.
             e.reload_mismatches.retain(|d| d.id != mismatch_id);
-            Self::clear_split_draft(e, logical_key);
-            e.draft_version = e.draft_version.saturating_add(1);
-            e.last_edit_seq = next_op_seq();
-        }
-        self.reanalyze(file_id);
+            true
+        });
     }
 
     // ========================================================================

@@ -366,7 +366,7 @@ fn collect_dates(
             part.flags.read_only || transfer_restriction(part.flags, other_blocks_removed).is_some()
         };
         // A complete replacement only needs a review of protected sources.
-        if (matches!(edits.year, FieldEdit::Clear) || edits.year_keep_only)
+        if (edits.year_is_cleared() || edits.year_keep_only)
             && !legacy.iter().flatten().any(protected)
         {
             continue;
@@ -792,7 +792,7 @@ pub(super) fn resolve(
     }
     let choices = distinct_dates(&candidates, &mut result.source_review.notes);
     let year_changed = edits.year.is_changed() || edits.year_keep_only;
-    let replaces_entire_date = matches!(edits.year, FieldEdit::Clear) || edits.year_keep_only;
+    let replaces_entire_date = edits.year_is_cleared() || edits.year_keep_only;
     let has_restrictions = |candidate: &DateCandidate| {
         candidate.flags.read_only
             || (candidate.legacy
@@ -1109,7 +1109,7 @@ fn resolve_output(
 ) -> DateOutput {
     let winner = selection.choice.winner;
     let flags = winner.flags;
-    let replaced_entire_date = matches!(edits.year, FieldEdit::Clear) || edits.year_keep_only;
+    let replaced_entire_date = edits.year_is_cleared() || edits.year_keep_only;
     let pos = (winner.origin.block_offset, winner.origin.frame_index);
     let readonly_source = frames.get(&pos).filter(|frame| {
         frame.target_v24_id.as_deref() == Some("TDRC")

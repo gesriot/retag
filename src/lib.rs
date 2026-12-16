@@ -4,6 +4,7 @@
 pub mod analyzer;
 mod cover_image;
 pub mod encoding;
+pub mod form;
 pub mod fs_macos;
 pub mod genres;
 mod list_edit;

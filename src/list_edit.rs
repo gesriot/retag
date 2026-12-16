@@ -11,6 +11,10 @@ pub struct ListEdit {
     addition_order: Vec<String>,
     #[serde(default)]
     last_recovery_id: u64,
+    /// A mixed batch cell can address the whole visible list. Bind the source
+    /// conflict it addressed so a new conflict after reload still needs review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) replaced_conflict: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +190,14 @@ impl ListEdit {
     }
     pub(crate) fn unmatched_value(&self, id: &str) -> Option<&str> {
         self.changes.get(id)?.value.as_deref()
+    }
+
+    pub(crate) fn replaces_conflict(&self, view: &ListView, fingerprint: &str) -> bool {
+        self.replaced_conflict.as_deref() == Some(fingerprint)
+            && view.unmatched.is_empty()
+            && view.source_ids().iter().all(|id| {
+                self.changes.get(id).is_some_and(|change| change.value.is_none())
+            })
     }
 
     pub fn entered_value(&self, id: &str) -> Option<&str> {
