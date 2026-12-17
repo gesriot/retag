@@ -26,6 +26,7 @@ use retag::workspace::Workspace;
 use std::collections::{BTreeMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 const SEQUENCES_PER_FILE: u64 = 24;
 const EDITS_PER_TARGET: u64 = 4;
@@ -70,6 +71,18 @@ fn fixtures() -> Vec<Fixture> {
             bytes: v24(&[
                 text("TPE1", &["  Cafe\u{301}  ", "", "Old"]),
                 text("TALB", &["Album"]),
+            ]),
+        },
+        Fixture {
+            // Composed and decomposed texts, in the form fields and in ⌘E.
+            name: "unicode-forms",
+            bytes: v24(&[
+                text("TIT2", &["Cafe\u{301}"]),
+                text("TPE1", &["\u{c5}ngstr\u{f6}m", "Cafe\u{301}"]),
+                text("TALB", &["Caf\u{e9}"]),
+                text("TCOM", &["Caf\u{e9}"]),
+                lang_text("COMM", "", "Caf\u{e9}"),
+                lang_text("USLT", "", "Cafe\u{301}"),
             ]),
         },
         Fixture {
@@ -248,6 +261,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("conflicts", "alpha"),
     ("legacy-reading", "legacy-utf8"),
     ("exact-rows", "exact-rows"),
+    ("unicode-forms", "unicode-forms"),
     ("tag-alter-flag", "tag-alter-flag"),
     ("repeated-rows", "repeated-rows"),
 ];
@@ -1221,6 +1235,23 @@ fn targets(start: &Shown) -> Vec<Target> {
     t
 }
 
+/// The shown text typed back, sometimes in its other Unicode form. R1 compares
+/// composed and decomposed forms as equal, as the specification compares
+/// human text.
+fn typed_back(rng: &mut Rng, shown: &str) -> String {
+    let composed: String = shown.nfc().collect();
+    let other = if composed != shown {
+        composed
+    } else {
+        shown.nfd().collect()
+    };
+    if other != shown && rng.coin() {
+        other
+    } else {
+        shown.to_string()
+    }
+}
+
 /// Edits on one or two targets, each followed by a way to undo it.
 fn undone_sequence(
     rng: &mut Rng,
@@ -1249,7 +1280,7 @@ fn undone_sequence(
                     edits.push(Op::Type(f, rng.pick(f.drafts()).into()));
                 }
                 undo.push(if rng.coin() {
-                    Op::Type(f, field_value(start, f).into())
+                    Op::Type(f, typed_back(rng, field_value(start, f)))
                 } else {
                     Op::Revert(f)
                 });
@@ -1259,7 +1290,7 @@ fn undone_sequence(
                     edits.push(Op::TypeRow(row_ids[i].clone(), rng.pick(ROW_TEXTS).into()));
                 }
                 undo.push(if rng.coin() {
-                    Op::TypeRow(row_ids[i].clone(), start.artists[i].clone())
+                    Op::TypeRow(row_ids[i].clone(), typed_back(rng, &start.artists[i]))
                 } else {
                     Op::RevertArtists
                 });
@@ -1290,7 +1321,7 @@ fn undone_sequence(
                 undo.push(Op::ExtraTypeRow(
                     key.into(),
                     row,
-                    start.extras[key][i].clone(),
+                    typed_back(rng, &start.extras[key][i]),
                 ));
             }
             Target::ExtraNewRow(key) => {
@@ -1310,7 +1341,10 @@ fn undone_sequence(
                 for _ in 0..k {
                     edits.push(Op::ExtraText(key.into(), rng.pick(EXTRA_TEXTS).into()));
                 }
-                undo.push(Op::ExtraText(key.into(), start.extras[key][0].clone()));
+                undo.push(Op::ExtraText(
+                    key.into(),
+                    typed_back(rng, &start.extras[key][0]),
+                ));
             }
             Target::ExtraNew(key) => {
                 let texts = if is_extra_list(key) {
@@ -1394,10 +1428,8 @@ fn i1_undone_batch_edit_leaves_every_file_untouched() {
             let mut ops: Vec<Op> = (0..1 + rng.below(3))
                 .map(|_| Op::BatchTypeRow(row, rng.pick(ROW_TEXTS).into()))
                 .collect();
-            ops.push(Op::BatchTypeRow(
-                row,
-                start.artists.get(row).cloned().unwrap_or_default(),
-            ));
+            let back = typed_back(&mut rng, start.artists.get(row).map_or("", String::as_str));
+            ops.push(Op::BatchTypeRow(row, back));
             let edited = run(&[&fa, &fb], &ops, false);
             report.cases += 1;
             if let Some(message) = &edited.rejected {
@@ -1900,6 +1932,7 @@ const TYPING_GROUPS: &[(&str, &str)] = &[
     ("exact-rows", "repeated-rows"),
     ("tag-alter-flag", "tag-alter-flag"),
     ("clean", "clean"),
+    ("unicode-forms", "unicode-forms"),
 ];
 
 /// What a batch field shows: the common value, or an empty slot when files differ.
@@ -1971,7 +2004,7 @@ fn i1_undone_batch_typing_keeps_each_file_as_it_was() {
                 ops.push(type_op(text.to_string()));
             }
             ops.push(if rng.coin() {
-                type_op(shown[row].clone())
+                type_op(typed_back(&mut rng, &shown[row]))
             } else {
                 Op::BatchMode(field, Mode::Keep)
             });
