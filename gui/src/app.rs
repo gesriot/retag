@@ -25,10 +25,13 @@ const UI: &str = include_str!("ui.html");
 const LOGO_PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo-96.png"));
 
 pub fn ui_html() -> String {
-    UI.replace(
+    let html = UI.replace(
         "__APP_LOGO__",
         &format!("data:image/png;base64,{}", base64_encode(LOGO_PNG)),
-    )
+    );
+    #[cfg(windows)]
+    let html = html.replace("⌘⌫", "Ctrl+Backspace").replace('⌘', "Ctrl+");
+    html
 }
 
 fn base64_encode(data: &[u8]) -> String {
@@ -2857,6 +2860,20 @@ pub fn handle_user_event(
     false
 }
 
+#[cfg(windows)]
+fn set_windows_icons(window: &tao::window::Window, scale: f64) {
+    use tao::dpi::PhysicalSize;
+    use tao::platform::windows::{IconExtWindows, WindowExtWindows};
+    use tao::window::Icon;
+
+    let load = |logical: f64| {
+        let px = (logical * scale).round() as u32;
+        Icon::from_resource(1, Some(PhysicalSize::new(px, px))).expect("Retag icon resource")
+    };
+    window.set_window_icon(Some(load(16.0)));
+    window.set_taskbar_icon(Some(load(32.0)));
+}
+
 pub fn run_gui() -> wry::Result<()> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -2870,6 +2887,8 @@ pub fn run_gui() -> wry::Result<()> {
         .with_min_inner_size(LogicalSize::new(900.0, 600.0))
         .build(&event_loop)
         .expect("window");
+    #[cfg(windows)]
+    set_windows_icons(&window, window.scale_factor());
 
     let ws = Arc::new(Mutex::new(Workspace::new()));
     let ws_proto = ws.clone();
@@ -2885,8 +2904,10 @@ pub fn run_gui() -> wry::Result<()> {
     let p_drop = proxy.clone();
     let ws_drop = ws.clone();
     let dragging_files = Arc::new(AtomicBool::new(false));
-    let win_width_shared = Arc::new(Mutex::new(1220.0_f64));
-    let win_width_drop = win_width_shared.clone();
+    // WebView2 reports physical client coordinates. The inspector width is in CSS pixels.
+    let drop_scale = |scale: f64| if cfg!(windows) { scale } else { 1.0 };
+    let drop_metrics = Arc::new(Mutex::new((1220.0, drop_scale(window.scale_factor()))));
+    let drag_metrics = drop_metrics.clone();
 
     let mut web_context = WebContext::new(Some(webview_data_dir()));
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
@@ -2917,8 +2938,8 @@ pub fn run_gui() -> wry::Result<()> {
                 }
                 dragging_files.store(true, Ordering::Relaxed);
                 let has_files = !ws_drop.lock().unwrap().entries.is_empty();
-                let w = *win_width_drop.lock().unwrap();
-                let over_list = !has_files || (position.0 as f64) <= (w - 376.0).max(200.0);
+                let (w, scale) = *drag_metrics.lock().unwrap();
+                let over_list = !has_files || position.0 as f64 / scale <= (w - 376.0_f64).max(200.0);
                 let _ = p_drop.send_event(UserEvent::DragVisual {
                     active: true,
                     over_list,
@@ -2930,8 +2951,8 @@ pub fn run_gui() -> wry::Result<()> {
                     return false;
                 }
                 let has_files = !ws_drop.lock().unwrap().entries.is_empty();
-                let w = *win_width_drop.lock().unwrap();
-                let over_list = !has_files || (position.0 as f64) <= (w - 376.0).max(200.0);
+                let (w, scale) = *drag_metrics.lock().unwrap();
+                let over_list = !has_files || position.0 as f64 / scale <= (w - 376.0_f64).max(200.0);
                 let _ = p_drop.send_event(UserEvent::DragVisual {
                     active: true,
                     over_list,
@@ -2954,6 +2975,8 @@ pub fn run_gui() -> wry::Result<()> {
                 if paths.is_empty() {
                     return false;
                 }
+                let (_, scale) = *drag_metrics.lock().unwrap();
+                let position = ((position.0 as f64 / scale) as i32, (position.1 as f64 / scale) as i32);
                 let _ = p_drop.send_event(UserEvent::NativeDrop {
                     paths,
                     position: Some(position),
@@ -2982,6 +3005,11 @@ pub fn run_gui() -> wry::Result<()> {
         };
 
         match event {
+            #[cfg(windows)]
+            Event::WindowEvent {
+                event: WindowEvent::ScaleFactorChanged { scale_factor, .. },
+                ..
+            } => set_windows_icons(&window, scale_factor),
             Event::WindowEvent {
                 event: WindowEvent::Resized(phys),
                 ..
@@ -2989,7 +3017,7 @@ pub fn run_gui() -> wry::Result<()> {
                 let scale = window.scale_factor();
                 let lw = phys.width as f64 / scale.max(1.0);
                 state.window_logical_width = lw;
-                *win_width_shared.lock().unwrap() = lw;
+                *drop_metrics.lock().unwrap() = (lw, drop_scale(scale));
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,

@@ -1,4 +1,4 @@
-//! macOS app icon preparation for `Retag`:
+//! Desktop app icon preparation for `Retag`:
 //! Decodes `assets/icon.png`, removes outer white background cleanly with anti-aliased edge
 //! un-blending, crops to the icon squircle silhouette, generates `logo-96.png` (header logo)
 //! and `macos-icon.png` (1024×1024 Finder/Dock icon with standard Apple macOS grid margin).
@@ -27,6 +27,11 @@ fn main() {
         encode_png(&resize(&square_tight, side_tight, side_tight, 96, 96), 96),
     )
     .unwrap();
+
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        windows_icon(&out, side_tight, &square_tight);
+        return;
+    }
 
     // macOS Finder/Dock icon: 1024x1024 with ~9.7% margin (824px squircle inside 1024px canvas)
     let margin = ((side_tight as f64) * 0.115).round() as u32;
@@ -249,4 +254,44 @@ fn encode_png(rgba: &[u8], size: u32) -> Vec<u8> {
         w.write_image_data(rgba).unwrap();
     }
     data
+}
+
+fn windows_icon(out: &Path, side: u32, rgba: &[u8]) {
+    // ICONDIR followed by one ICONDIRENTRY per PNG. ICO encodes 256 as zero.
+    let sizes = [16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 96, 128, 256];
+    let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+    let data_start = 6 + 16 * sizes.len();
+    let mut images = Vec::<u8>::new();
+    for size in sizes {
+        let png = encode_png(&resize(rgba, side, side, size, size), size);
+        ico.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend((png.len() as u32).to_le_bytes());
+        ico.extend(((data_start + images.len()) as u32).to_le_bytes());
+        images.extend(png);
+    }
+    ico.extend(images);
+    fs::write(out.join("Retag.ico"), ico).unwrap();
+    fs::write(out.join("Retag.rc"), r#"1 ICON "Retag.ico""#).unwrap();
+
+    // A standard MSVC installation need not put the SDK tools on PATH.
+    println!("cargo:rerun-if-env-changed=WindowsSdkDir");
+    let sdk = env::var_os("WindowsSdkDir").map(PathBuf::from).or_else(|| {
+        env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join("Windows Kits/10"))
+    });
+    let rc = sdk
+        .and_then(|root| fs::read_dir(root.join("bin")).ok())
+        .and_then(|dirs| {
+            dirs.flatten()
+                .map(|dir| dir.path().join("x64/rc.exe"))
+                .filter(|path| path.is_file())
+                .max()
+        })
+        .unwrap_or_else(|| PathBuf::from("rc.exe"));
+    let status = std::process::Command::new(rc)
+        .current_dir(out)
+        .args(["/nologo", "/fo", "Retag.res", "Retag.rc"])
+        .status()
+        .expect("Install the Windows SDK with rc.exe");
+    assert!(status.success(), "Failed to compile Retag.rc");
+    println!("cargo:rustc-link-arg-bin=Retag={}", out.join("Retag.res").display());
 }

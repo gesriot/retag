@@ -1079,7 +1079,13 @@ document.addEventListener('keydown', (ev) => {
     return;
   }
   if (ev.metaKey || ev.ctrlKey) {
-    const k = (ev.key || '').toLowerCase();
+    const k = /^Key[A-Z]$/.test(ev.code) ? ev.code.slice(3).toLowerCase() : (ev.key || '').toLowerCase();
+    if (ev.ctrlKey && k === 'backspace' && !hasAnyModalOpen() &&
+        !ev.target.closest('input, textarea, [contenteditable]') && !$('miRemove').disabled) {
+      ev.preventDefault();
+      requestRemoveSelected();
+      return;
+    }
     if (k === 'a') {
       ev.preventDefault();
       handleSelectAllShortcut();

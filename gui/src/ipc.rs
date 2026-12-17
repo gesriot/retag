@@ -7,6 +7,13 @@ use retag::workspace::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
+// Wry maps custom protocols to HTTP origins in WebView2 and restores
+// the original scheme before dispatching to the Rust handler.
+#[cfg(windows)]
+const IMAGE_PREFIX: &str = "http://retagimg.";
+#[cfg(not(windows))]
+const IMAGE_PREFIX: &str = "retagimg://";
+
 /// Compact row DTO for the main file table (1,000 rows serialize in < 1 ms).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -349,7 +356,7 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             sha256: c.sha256.clone(),
             source_label: c.source_label.clone(),
             is_user_replaced: c.is_user_replaced,
-            img_url: format!("retagimg://front/{}?r={}&h={}", e.id, rev, &c.sha256[..8.min(c.sha256.len())]),
+            img_url: format!("{IMAGE_PREFIX}front/{}?r={}&h={}", e.id, rev, &c.sha256[..8.min(c.sha256.len())]),
         });
         let audio = e.audio_info();
         let single = SingleInspectorDto {
@@ -404,7 +411,7 @@ pub fn build_inspector(ws: &Workspace, selected_ids: &[u64], rev: u64) -> Inspec
             cover_hashes.insert(Some(fc.sha256.clone()));
             if first_cover_url.is_none() {
                 first_cover_url = Some(format!(
-                    "retagimg://front/{}?r={}&h={}",
+                    "{IMAGE_PREFIX}front/{}?r={}&h={}",
                     e.id,
                     rev,
                     &fc.sha256[..8.min(fc.sha256.len())]
@@ -510,7 +517,7 @@ pub fn build_summary_modal(
                 let token = url_encode_seg(&review_token);
                 c.candidates.iter().map(|candidate| {
                     candidate.cover.as_ref().filter(|cover| cover.can_preview)
-                        .map(|_| format!("retagimg://choice/{}/{}/{token}", e.id, candidate.index))
+                        .map(|_| format!("{IMAGE_PREFIX}choice/{}/{}/{token}", e.id, candidate.index))
                 }).collect()
             });
             let row = SummaryConflictRowDto {
@@ -757,7 +764,7 @@ pub fn build_summary_modal(
             entry.1.insert(e.id);
             let img_url = if x.category == ExtraCategory::Pictures && x.picture_blob.is_some() {
                 Some(format!(
-                    "retagimg://extra/{}/{}?r={}",
+                    "{IMAGE_PREFIX}extra/{}/{}?r={}",
                     e.id,
                     url_encode_seg(&x.id),
                     rev

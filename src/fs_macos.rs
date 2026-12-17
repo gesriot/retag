@@ -8,13 +8,22 @@
 //!   (creation date, owner/group, POSIX mode, ACL, Finder tags, FinderInfo, Spotlight comments,
 //!   quarantine, resource fork, user/app xattrs) while excluding storage/compression/cloud-provider xattrs.
 
-use crate::encoding::{Sha256Hasher, bytes_to_hex};
+use crate::encoding::Sha256Hasher;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::OsStr;
+#[cfg(unix)]
+use std::ffi::{CStr, CString};
+#[cfg(windows)]
+#[path = "fs_windows.rs"]
+mod windows;
+#[cfg(windows)]
+use windows::{coordinated_replace, fstat_file, lstat_raw, open_no_follow};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -222,9 +231,10 @@ impl Drop for DatalessGuard {
 
 /// Check if an `io::Error` is `EDEADLK` (returned by macOS VFS when materialization is blocked).
 pub fn is_deadlk_error(err: &io::Error) -> bool {
-    err.raw_os_error() == Some(libc::EDEADLK)
+    cfg!(target_os = "macos") && err.raw_os_error() == Some(libc::EDEADLK)
 }
 
+#[cfg(unix)]
 fn path_to_cstring(path: &Path) -> io::Result<CString> {
     CString::new(path.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Путь содержит нулевой байт"))
@@ -243,6 +253,7 @@ pub fn lstat_no_materialize(path: &Path) -> Result<FileStat, FsRestriction> {
     lstat_raw(path)
 }
 
+#[cfg(unix)]
 fn lstat_raw(path: &Path) -> Result<FileStat, FsRestriction> {
     let cpath = path_to_cstring(path).map_err(|e| FsRestriction::Unavailable(e.to_string()))?;
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -375,16 +386,9 @@ impl Seek for GuardedFile {
     }
 }
 
-/// Open a file read-only while keeping `DatalessGuard` active on the current thread until dropped,
-/// enforcing `O_NOFOLLOW` and re-checking `fstat` (regular file, not dataless, `nlink == 1`).
-pub fn open_readonly_guarded(path: &Path) -> Result<GuardedFile, FsRestriction> {
-    let guard = DatalessGuard::enter().map_err(|e| {
-        FsRestriction::Unavailable(format!(
-            "Не удалось включить запрет автозагрузки облачных заглушек: {e}"
-        ))
-    })?;
-    let pre = check_file_allowed_under_guard(path)?;
-    let file = OpenOptions::new()
+#[cfg(unix)]
+fn open_no_follow(path: &Path) -> Result<File, FsRestriction> {
+    OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
@@ -396,7 +400,19 @@ pub fn open_readonly_guarded(path: &Path) -> Result<GuardedFile, FsRestriction> 
             } else {
                 FsRestriction::Unavailable(e.to_string())
             }
-        })?;
+        })
+}
+
+/// Open a file read-only while keeping `DatalessGuard` active on the current thread until dropped,
+/// enforcing `O_NOFOLLOW` and re-checking `fstat` (regular file, not dataless, `nlink == 1`).
+pub fn open_readonly_guarded(path: &Path) -> Result<GuardedFile, FsRestriction> {
+    let guard = DatalessGuard::enter().map_err(|e| {
+        FsRestriction::Unavailable(format!(
+            "Не удалось включить запрет автозагрузки облачных заглушек: {e}"
+        ))
+    })?;
+    let pre = check_file_allowed_under_guard(path)?;
+    let file = open_no_follow(path)?;
     let post = fstat_file(&file)?;
     if post.is_dataless {
         return Err(FsRestriction::DatalessStub);
@@ -471,19 +487,7 @@ pub fn read_file_bytes_no_materialize(
         }
     }
 
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|e| {
-            if is_deadlk_error(&e) {
-                FsRestriction::DatalessStub
-            } else if e.raw_os_error() == Some(libc::ELOOP) {
-                FsRestriction::Symlink
-            } else {
-                FsRestriction::Unavailable(e.to_string())
-            }
-        })?;
+    let mut file = open_no_follow(path)?;
     let post = fstat_file(&file)?;
     if post.is_dataless {
         return Err(FsRestriction::DatalessStub);
@@ -521,6 +525,7 @@ pub fn read_file_bytes_no_materialize(
     Ok(bytes)
 }
 
+#[cfg(unix)]
 fn fstat_file(file: &File) -> Result<FileStat, FsRestriction> {
     use std::os::unix::io::AsRawFd;
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -1036,6 +1041,7 @@ fn remove_own_staging_file(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(first_err) => {
             // Strip ACL and ensure owner write bits only on our own staging file before retrying unlink.
+            #[cfg(unix)]
             if let Ok(cpath) = path_to_cstring(path) {
                 #[cfg(target_os = "macos")]
                 unsafe {
@@ -1092,6 +1098,7 @@ fn acl_ptr_to_text(acl_ptr: *mut libc::c_void) -> Option<String> {
 
 /// Returns true for macOS storage/compression/cloud-provider/SIP system attributes that must not
 /// be blindly copied: the file system or the cloud provider creates them itself.
+#[cfg(unix)]
 fn is_system_storage_or_cloud_xattr(name: &str) -> bool {
     name == "com.apple.decmpfs"
         || name == "com.apple.dataless"
@@ -1108,6 +1115,7 @@ fn is_system_storage_or_cloud_xattr(name: &str) -> bool {
         || name.starts_with("com.google.drivefs.")
 }
 
+#[cfg(unix)]
 struct CapturedMetadata {
     mode: u32,
     uid: u32,
@@ -1133,6 +1141,7 @@ impl Drop for CapturedMetadata {
     }
 }
 
+#[cfg(unix)]
 fn capture_live_metadata(path: &Path, st: &FileStat) -> Result<CapturedMetadata, ReplaceError> {
     let cpath = path_to_cstring(path).map_err(|e| ReplaceError::MetadataError(e.to_string()))?;
 
@@ -1273,6 +1282,7 @@ fn capture_live_metadata(path: &Path, st: &FileStat) -> Result<CapturedMetadata,
     })
 }
 
+#[cfg(unix)]
 fn apply_metadata_to_temp(
     temp_path: &Path,
     meta: &CapturedMetadata,
@@ -1385,6 +1395,7 @@ fn apply_metadata_to_temp(
 /// Verify after `replaceItemAtURL` (while the original backup still exists) that all mandatory
 /// filesystem attributes (mode, owner/group, crtime, all copied xattrs including FinderInfo,
 /// ResourceFork, Finder tags, Spotlight comments, quarantine, and extended ACL) survived intact.
+#[cfg(unix)]
 fn verify_live_metadata_matches(
     live_path: &Path,
     expected: &CapturedMetadata,
@@ -1515,13 +1526,10 @@ fn create_same_volume_temp(target: &Path) -> io::Result<(PathBuf, File)> {
     for attempt in 0u32..1000 {
         let name = format!(".retag-tmp-{pid}-{nanos}-{attempt}.mp3");
         let candidate = parent.join(name);
-        match OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&candidate)
-        {
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        options.mode(0o600);
+        match options.read(true).write(true).create_new(true).open(&candidate) {
             Ok(f) => return Ok((candidate, f)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -1740,7 +1748,8 @@ where
 /// Helper verifying the live replaced file on disk (metadata + rescan + full & preserved SHA-256 + hook).
 fn verify_and_rescan_live_replaced<P>(
     coordinated_path: &Path,
-    meta: &CapturedMetadata,
+    #[cfg(unix)] meta: &CapturedMetadata,
+    #[cfg(windows)] replacement: FileIdentity,
     expected_tag_len: u64,
     expected_pres_len: u64,
     expected_pres_sha: &str,
@@ -1751,7 +1760,15 @@ where
     P: Fn(&Path, &crate::tags::ScannedFile) -> Result<(), String>,
 {
     // 1. Verify all mandatory macOS filesystem attributes survived intact
+    #[cfg(unix)]
     let live_stat = verify_live_metadata_matches(coordinated_path, meta)?;
+    #[cfg(windows)]
+    let live_stat = check_file_allowed(coordinated_path)
+        .map_err(|r| ReplaceError::Unavailable(r.message_ru()))?;
+    #[cfg(windows)]
+    if live_stat.identity != replacement {
+        return Err(ReplaceError::ExternallyModified);
+    }
     let expected_total_len = expected_tag_len.saturating_add(expected_pres_len);
     if live_stat.size != expected_total_len {
         return Err(ReplaceError::VerificationFailed(format!(
@@ -2123,7 +2140,7 @@ where
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn coordinated_replace<P>(
     target: &Path,
     temp_path: &Path,
@@ -2224,6 +2241,7 @@ pub fn get_crtime(path: &Path) -> io::Result<libc::timespec> {
 
 /// Unused helper re-export so `CStr` / `bytes_to_hex` imports stay clean.
 #[allow(dead_code)]
+#[cfg(unix)]
 fn _keep_imports(_: &CStr) -> String {
-    bytes_to_hex(&[])
+    crate::encoding::bytes_to_hex(&[])
 }

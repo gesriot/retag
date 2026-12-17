@@ -25,7 +25,6 @@ use retag::encoding::nfc_eq;
 use retag::model::FileEntry;
 use retag::workspace::Workspace;
 use std::collections::{BTreeMap, HashSet};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
@@ -812,12 +811,12 @@ fn questions(entry: &FileEntry) -> Vec<String> {
 type Stamp = (Vec<u8>, u64, i64, i64);
 
 fn stamp(path: &Path) -> Stamp {
-    let meta = std::fs::metadata(path).expect("test file exists");
+    let meta = retag::fs_macos::lstat_no_materialize(path).expect("test file exists");
     (
         std::fs::read(path).expect("test file is readable"),
-        meta.ino(),
-        meta.mtime(),
-        meta.mtime_nsec(),
+        meta.identity.ino,
+        meta.mtime_sec,
+        meta.mtime_nsec,
     )
 }
 
