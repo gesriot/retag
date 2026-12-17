@@ -83,7 +83,7 @@ impl ListView {
             } else {
                 self.ids.push(id);
                 values.push(row.value.clone());
-                components.push(row.component);
+                components.push((values.len() - 1, row.component));
             }
         }
         if let Some(edit) = edit {
@@ -98,8 +98,16 @@ impl ListView {
                     values.push(value.clone());
                 }
             }
+            // A trailing empty value is indistinguishable from a terminator on disk.
+            let len = values.iter().rposition(|value| !value.is_empty()).map_or(0, |i| i + 1);
+            values.truncate(len);
+            self.ids.truncate(len);
         }
         self.unmatched = remaining;
+        let components = components.into_iter()
+            .take_while(|(index, _)| *index < values.len())
+            .map(|(_, component)| component)
+            .collect();
         (values, components)
     }
 }
@@ -218,5 +226,43 @@ impl ListEdit {
                 self.set_addition(id, value);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_trims_only_empty_values_at_the_end_and_keeps_ids_aligned() {
+        let source = ["  Cafe\u{301}  ", "", "Middle", "", "", "Old"]
+            .into_iter()
+            .enumerate()
+            .map(|(component, value)| SourceRow {
+                key: component.to_string(),
+                value: value.into(),
+                component,
+            })
+            .collect::<Vec<_>>();
+        let initial = ListView::new(source.clone());
+        let original_ids = initial.source_ids();
+        let mut draft = ListEdit::default();
+        draft.update(&initial, &original_ids[5], None, |value| Some(value.into()));
+
+        let mut edited = ListView::new(source);
+        let (values, components) = edited.render(Some(&draft));
+        assert_eq!(values, ["  Cafe\u{301}  ", "", "Middle"]);
+        assert_eq!(edited.ids, original_ids[..3]);
+        assert_eq!(components, [0, 1, 2]);
+        assert_eq!(edited.source, initial.source);
+
+        draft.update(&initial, "new-1", Some(" ".into()), |value| {
+            Some(value.into())
+        });
+        let mut appended = ListView::new(initial.source);
+        assert_eq!(
+            appended.render(Some(&draft)).0,
+            ["  Cafe\u{301}  ", "", "Middle", "", "", " "]
+        );
     }
 }

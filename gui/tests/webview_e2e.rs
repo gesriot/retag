@@ -1512,6 +1512,8 @@ enum Phase {
     Audit24Check,
     Audit26Load,
     Audit26,
+    Audit27Load,
+    Audit27,
     Done,
 }
 
@@ -2143,6 +2145,8 @@ fn main() {
     let review_shots = std::env::var_os("RETAG_REVIEW_SHOTS_DIR").map(PathBuf::from);
     let mut review_shot = None::<String>;
     let form_shots = std::env::var_os("RETAG_FORM_SHOTS_DIR").map(PathBuf::from);
+    let reset_shots = std::env::var_os("RETAG_RESET_SHOTS_DIR").map(PathBuf::from);
+    let replay_form_audits = std::env::var("RETAG_REPLAY_FORM_AUDITS").as_deref() == Ok("1");
     let mut form_shot = None::<String>;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(45));
@@ -2345,9 +2349,12 @@ fn main() {
                     }
                 }
 
-                if ctx.phase == Phase::Audit26
-                    && let Some(dir) = &form_shots
-                {
+                let active_form_shots = match ctx.phase {
+                    Phase::Audit26 => form_shots.as_ref(),
+                    Phase::Audit27 => reset_shots.as_ref(),
+                    _ => None,
+                };
+                if let Some(dir) = active_form_shots {
                     if let Some(report) = ctx.take_report("formAppearance26") {
                         let dark = report["dark"].as_bool().expect("requested form theme");
                         snapshot::set_window_dark_mode(&webview, dark);
@@ -2355,14 +2362,14 @@ fn main() {
                     }
                     if let Some(report) = ctx.take_report("formShot26") {
                         let name = report["name"].as_str().expect("form screenshot name");
-                        assert!(matches!(name, "warning-light" | "warning-dark" | "done-light" | "done-dark"));
+                        assert!(matches!(name, "warning-light" | "warning-dark" | "done-light" | "done-dark" | "reset-light" | "reset-dark"));
                         assert!(form_shot.is_none());
                         snapshot::trigger_webview_png_snapshot(&webview, dir.join(format!("{name}.png")));
                         form_shot = Some(name.to_owned());
                     }
                     if form_shot.is_some() && snapshot::take_snapshot_finished().expect("form screenshot") {
                         let name = form_shot.take().expect("form screenshot was requested");
-                        eprintln!("[audit26] screenshot {name}");
+                        eprintln!("[{:?}] screenshot {name}", ctx.phase);
                         eval(format!("window.formShot26 = {name:?}"));
                     }
                 }
@@ -2427,7 +2434,27 @@ fn main() {
                                 })()"#
                                     .into(),
                             );
-                            ctx.enter(Phase::CheckEmptyUi);
+                            if replay_form_audits {
+                                eprintln!("[e2e] Focused replay of Audit24, Audit26 and Audit27");
+                                for script in [
+                                    AUDIT09_REVIEW,
+                                    include_str!("support/audit17.js"),
+                                    include_str!("support/audit18.js"),
+                                    include_str!("support/audit20.js"),
+                                    include_str!("support/audit21.js"),
+                                    include_str!("support/audit22.js"),
+                                    include_str!("support/audit23.js"),
+                                ] {
+                                    eval(script.into());
+                                }
+                                ctx.audit21_cases = audit24::prepare(&ctx.temp_root.join("audit24"));
+                                let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
+                                window.set_inner_size(LogicalSize::new(1080.0, 860.0));
+                                let _ = proxy.send_event(UserEvent::NativeDrop { paths, position: None });
+                                ctx.enter(Phase::Audit24Load);
+                            } else {
+                                ctx.enter(Phase::CheckEmptyUi);
+                            }
                         }
                     }
 
@@ -7102,10 +7129,51 @@ fn main() {
                             let e_artist_frames = read_raw_v24_frames(&ctx.audit21_cases[4].path).into_iter()
                                 .filter(|(id,_,_)| id == "TPE1").count();
                             assert_eq!(e_artist_frames,2);
-                            let _ = fs::remove_dir_all(&ctx.temp_root);
                             eprintln!("[audit26] 5 checks passed; all six physical copies retained bytes, inode and mtime");
+                            drop(ws);
+                            state.ws.lock().unwrap().remove_entries(&ctx.audit21_ids);
+                            let dir = ctx.temp_root.join("audit27");
+                            fs::create_dir(&dir).expect("Audit27 directory");
+                            ctx.audit21_cases = ["A", "B", "C", "D"].into_iter().enumerate().map(|(i, name)| {
+                                let mut frames = vec![
+                                    make_v24_frame("TIT2", [0, 0], &text_utf8(name)),
+                                    make_v24_frame("TALB", [0, 0], &text_utf8("Album")),
+                                    make_v24_frame("TPOS", [0, 0], &text_utf8("1/3")),
+                                ];
+                                if i >= 2 {
+                                    let key = if i == 2 { "TPE1" } else { "TCOM" };
+                                    frames.push(make_v24_frame(key, [0, 0], &text_utf8("  Café  \0\0Old")));
+                                }
+                                StructureCase::write(dir.join(format!("{name}-Audit27.mp3")), [make_v24_tag(&frames), sample_mp3_audio()].concat())
+                            }).collect();
+                            let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
+                            let _ = proxy.send_event(UserEvent::NativeDrop { paths, position: None });
+                            ctx.enter(Phase::Audit27Load);
+                        }
+                    }
+                    Phase::Audit27Load => {
+                        let ws = state.ws.lock().unwrap();
+                        if ws.entries.len() == ctx.audit21_cases.len() && ws.entries.iter().all(|e| e.snapshot.is_some()) {
+                            ctx.audit21_ids = ctx.audit21_cases.iter().map(|case| ws.entries.iter()
+                                .find(|e| e.path == case.path).expect("Audit27 fixture was imported").id).collect();
+                            eval(include_str!("support/audit27.js").into());
+                            eval(format!("window.captureForm26 = {}", reset_shots.is_some()));
+                            eval(format!("void audit27({:?})", ctx.audit21_ids));
+                            ctx.enter(Phase::Audit27);
+                        }
+                    }
+                    Phase::Audit27 => {
+                        if let Some(report) = ctx.take_report("audit27") {
+                            assert_eq!(report["checks"], 3);
+                            for case in &ctx.audit21_cases[..2] { case.assert_intact(); }
+                            for (case, key) in ctx.audit21_cases[2..].iter().zip(["TPE1", "TCOM"]) {
+                                verify_audit06_frame(&case.path, key, [0, 0], &text_utf8("  Café  "));
+                            }
+                            assert!(state.ws.lock().unwrap().unsaved_ids_in(None).is_empty());
+                            let _ = fs::remove_dir_all(&ctx.temp_root);
+                            eprintln!("[audit27] 3 checks passed; 2 copies unchanged, 2 list edits saved and reread");
                             ctx.enter(Phase::Done);
-                            eprintln!("[e2e] ALL AUTONOMOUS REAL WKWEBVIEW CHECKS PASSED!");
+                            eprintln!("[e2e] AUTONOMOUS REAL WKWEBVIEW RUN PASSED");
                             *control_flow = ControlFlow::Exit;
                         }
                     }

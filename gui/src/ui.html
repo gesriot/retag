@@ -886,6 +886,11 @@ function finishForm() {
   if (form && !pendingSelection) send({cmd: 'formFinish', ids: form.ids, token: form.token});
 }
 
+function resetForm() {
+  const form = state.inspector?.form;
+  if (form && !pendingSelection) send({cmd: 'formReset', ids: form.ids, token: form.token});
+}
+
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -1619,9 +1624,10 @@ function renderInspector() {
     html += renderBatchTextField(fields.year, 'Год', 'Например, 2024', 'Очистка удалит всю дату (TDRC) у выбранных файлов');
     html += renderBatchTextField(fields.disc, 'Номер диска', '1 или 1/2', 'Номер или «номер/всего», без автоподстановки');
 
-    const canFinish = form.fields.some(field => field.mode !== 'keep' || field.warning);
+    const hasChanges = form.fields.some(field => field.mode !== 'keep' || field.warning);
     html += `<div class="row-flex">
-      <button class="sm primary" id="btnFinishBatch" ${canFinish ? '' : 'disabled'} onclick="finishForm()">Готово</button>
+      <button class="sm primary" id="btnFinishBatch" ${hasChanges ? '' : 'disabled'} onclick="finishForm()">Готово</button>
+      <button class="sm" id="btnResetBatch" ${hasChanges ? '' : 'disabled'} onclick="resetForm()">Сбросить форму</button>
     </div>`;
 
     // Batch Front Cover

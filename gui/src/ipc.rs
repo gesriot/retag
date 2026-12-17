@@ -920,6 +920,10 @@ pub enum UiCommand {
         ids: Vec<u64>,
         token: String,
     },
+    FormReset {
+        ids: Vec<u64>,
+        token: String,
+    },
     KeepYearOnly {
         id: u64,
     },

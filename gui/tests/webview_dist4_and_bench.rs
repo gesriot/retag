@@ -1198,6 +1198,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
     let mut save_input_ms: Vec<f64> = Vec::new();
     let mut save_scroll_ms: Vec<f64> = Vec::new();
     let mut batch_input_ms: Vec<f64> = Vec::new();
+    let mut batch_reset_ms: Vec<f64> = Vec::new();
     let mut action_skips = HashMap::<&str, usize>::new();
     let mut action_timeouts = HashMap::<&str, usize>::new();
     let mut save_done_count: usize = 0;
@@ -1644,24 +1645,45 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 $('btnSelectAll').click();
                                 await wait(() => !pendingSelection && state.selectedIds.length === 1000
                                     && $('bf_album'), '1,000-file selection');
+                                const albumVisible = (text, mode) => {
+                                    const field = state.inspector.form.fields.find(f=>f.field==='album');
+                                    const visible = [...document.querySelectorAll('#vspacer .vrow')];
+                                    return field.mode === mode && field.slots[0].text === text
+                                        && $('bf_album').value === text && visible.length > 0
+                                        && visible.every(row => row.children[3].textContent === text);
+                                };
                                 const ms = [];
+                                const resetMs = [];
+                                const album = 'Window Bench 1000';
                                 let expected = '';
-                                for (const char of 'Window Bench 1000') {
+                                for (const char of album) {
                                     const input = $('bf_album');
                                     input.focus();
                                     input.setSelectionRange(expected.length, expected.length);
                                     expected += char;
                                     const start = performance.now();
                                     if (!document.execCommand('insertText',false,char)) throw Error('batch album input');
-                                    await wait(() => {
-                                        const field = state.inspector.form.fields.find(f=>f.field==='album');
-                                        const visible = [...document.querySelectorAll('#vspacer .vrow')];
-                                        return field.slots[0].text === expected && $('bf_album').value === expected
-                                            && visible.length > 0 && visible.every(row => row.children[3].textContent === expected);
-                                    }, 'visible album '+expected);
+                                    await wait(() => albumVisible(expected, 'replace'), 'visible album '+expected);
+                                    await frame();
                                     ms.push(performance.now() - start);
                                 }
-                                report({ms});
+                                for (let i = 0; i < 12; i++) {
+                                    const reset = $('btnResetBatch');
+                                    if (reset.disabled) throw Error('batch reset button disabled before sample');
+                                    const start = performance.now();
+                                    reset.click();
+                                    await wait(() => $('btnResetBatch').disabled && $('btnFinishBatch').disabled
+                                        && albumVisible('', 'keep'), 'empty album after reset');
+                                    await frame();
+                                    resetMs.push(performance.now() - start);
+                                    if (state.rows.some(row => row.album !== '')) throw Error('batch reset left an album');
+
+                                    const input = $('bf_album');
+                                    input.focus();
+                                    if (!document.execCommand('insertText',false,album)) throw Error('refill after reset');
+                                    await wait(() => albumVisible(album, 'replace'), 'album refilled after reset');
+                                }
+                                report({ms,resetMs});
                             } catch (error) {
                                 report({error:String(error)});
                             }
@@ -1674,6 +1696,8 @@ fn run_window_1000_bench(tmp_root: &Path) {
                             assert!(probe["error"].is_null(), "{probe}");
                             batch_input_ms = serde_json::from_value(probe["ms"].clone()).expect("batch input durations");
                             assert_eq!(batch_input_ms.len(), "Window Bench 1000".len());
+                            batch_reset_ms = serde_json::from_value(probe["resetMs"].clone()).expect("batch reset durations");
+                            assert_eq!(batch_reset_ms.len(), 12);
                             let workspace = ws.lock().unwrap();
                             assert!(workspace.entries.iter().all(|entry|
                                 entry.analysis.as_ref().and_then(|a| a.album.as_deref()) == Some("Window Bench 1000")
@@ -1868,8 +1892,9 @@ fn run_window_1000_bench(tmp_root: &Path) {
                         let (sr_med, sr_p95, sr_max, sr_n) = summarize(&mut save_scroll_ms);
 
                         let (bi_med, bi_p95, bi_max, bi_n) = summarize(&mut batch_input_ms);
+                        let (br_med, br_p95, br_max, br_n) = summarize(&mut batch_reset_ms);
                         let overall_max = [
-                            is_max, ii_max, ir_max, ns_max, ni_max, nr_max, ss_max, si_max, sr_max, bi_max,
+                            is_max, ii_max, ir_max, ns_max, ni_max, nr_max, ss_max, si_max, sr_max, bi_max, br_max,
                         ]
                         .into_iter()
                         .fold(0.0_f64, f64::max);
@@ -1891,6 +1916,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                              Snapshots | select: med={ns_med:.1} p95={ns_p95:.1} max={ns_max:.1} ms ({ns_n}n) | input: med={ni_med:.1} p95={ni_p95:.1} max={ni_max:.1} ms ({ni_n}n) | scroll: med={nr_med:.1} p95={nr_p95:.1} max={nr_max:.1} ms ({nr_n}n)\n\
                              Save      | select: med={ss_med:.1} p95={ss_p95:.1} max={ss_max:.1} ms ({ss_n}n) | input: med={si_med:.1} p95={si_p95:.1} max={si_max:.1} ms ({si_n}n) | scroll: med={sr_med:.1} p95={sr_p95:.1} max={sr_max:.1} ms ({sr_n}n)\n\
                              Batch     | input: med={bi_med:.1} p95={bi_p95:.1} max={bi_max:.1} ms ({bi_n}n)\n\
+                             Batch     | reset: med={br_med:.1} p95={br_p95:.1} max={br_max:.1} ms ({br_n}n)\n\
                              OVERALL MAX action latency: {overall_max:.1} ms (target <= 200.0 ms)\n\
                              Import/Snapshot cancel:  stopped cleanly at {import_cancelled_count}/{count}\n\
                              Save cancel:             accounted 100% ({count}/{count}) with drafts preserved!",

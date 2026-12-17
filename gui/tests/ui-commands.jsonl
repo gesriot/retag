@@ -14,6 +14,7 @@
 {"cmd":"pickFrontCover","ids":[1]}
 {"cmd":"clearFrontCover","ids":[1]}
 {"cmd":"formFinish","ids":[1,2],"token":"form-2"}
+{"cmd":"formReset","ids":[1,2],"token":"form-2"}
 {"cmd":"keepYearOnly","id":1}
 {"cmd":"previewAutonumber","ids":[1],"options":{"start":1,"resetPerDisc":false,"setTotal":false,"keepLeadingZeros":true,"minDigits":1},"request":42}
 {"cmd":"autonumber","ids":[1],"options":{"start":1,"resetPerDisc":false,"setTotal":false,"keepLeadingZeros":true,"minDigits":1}}

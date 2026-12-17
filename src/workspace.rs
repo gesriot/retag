@@ -5,7 +5,7 @@
 
 use crate::analyzer::{
     analyze_and_plan, build_source_accounting_expectations, friendly_frame_name, picture_type_label,
-    lang_text_key, original_lang_text, original_scalar_input, slash_source_encoding_id,
+    lang_text_key, original_scalar_input, slash_source_encoding_id,
 };
 use crate::encoding::{LegacyEncoding, bytes_to_hex, sha256_hex};
 use crate::form::{FormField, FormState};
@@ -2089,7 +2089,12 @@ impl Workspace {
                 _ => None,
             };
             let restores_source = !had_mismatch && entered.is_some_and(|value| {
-                e.scanned.as_ref().and_then(|scan| original_lang_text(scan, logical_key)) == Some(value.as_str())
+                let item_id = format!("extra:{logical_key}");
+                e.analysis.as_ref().is_some_and(|analysis| analysis.extras.iter().any(|item| {
+                    item.id == item_id
+                        && item.source_order.is_some()
+                        && item.original_value == *value
+                }))
             });
             let cancels_creation = matches!(edit, FieldEdit::Clear) && Self::can_cancel_extra(e, logical_key);
             if (restores_source || cancels_creation)
@@ -4307,3 +4312,96 @@ pub fn read_new_picture(path: &Path) -> Result<NewPictureData, String> {
 /// Unused helper import guard.
 #[allow(dead_code)]
 fn _keep_scanned(_: &ScannedFile) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn returning_the_shown_legacy_text_restores_its_reading_question() {
+        for frame_id in ["COMM", "USLT"] {
+            let key = format!("{frame_id}:eng:");
+            let frame = OutputFrame::Opaque {
+                id: frame_id.into(),
+                status_flags: Default::default(),
+                payload: BlobData::Inline(b"\x00eng\x00\xcf\xf0\xe8\xe2\xe5\xf2".to_vec().into()),
+                exact_v24_header: None,
+            };
+            let mut bytes = serialize_id3v24(&[frame], None).expect("test tag").bytes;
+            bytes.extend(crate::mpeg::make_valid_mp3_frames(6));
+            let scanned = scan_mp3_file(&mut Cursor::new(&bytes)).expect("test file scan");
+            let analysis =
+                analyze_and_plan(&scanned, &ManualEdits::default(), &UserDecisions::default()).0;
+            let mut workspace = Workspace::new();
+            let id = workspace
+                .commit_staged_entries(
+                    vec![StagedEntryData {
+                        path: "legacy.mp3".into(),
+                        file_name: "legacy.mp3".into(),
+                        identity: None,
+                        file_size: bytes.len() as u64,
+                        indexed_mtime_sec: 0,
+                        indexed_mtime_nsec: 0,
+                        fs_restriction: None,
+                        scanned: Some(scanned),
+                        analysis: Some(analysis),
+                        original_extra_keys: HashSet::from([key.clone()]),
+                    }],
+                    vec![],
+                    0,
+                )
+                .added_ids[0];
+            let edit = |text: &str| {
+                FieldEdit::Set(if frame_id == "COMM" {
+                    ExtraEditValue::CommentText(text.into())
+                } else {
+                    ExtraEditValue::LyricsText(text.into())
+                })
+            };
+            let before = workspace
+                .entry(id)
+                .and_then(|e| e.analysis.as_ref())
+                .expect("initial analysis");
+            let shown = before
+                .extras
+                .iter()
+                .find(|item| item.logical_key == key)
+                .and_then(|item| item.editable_values.as_ref())
+                .expect("initial text")[0]
+                .clone();
+            assert_eq!(shown, "Ïðèâåò");
+            let question = before.pending_encodings[0].id.clone();
+
+            workspace.edit_extra_item(id, &key, edit("Different"));
+            assert!(
+                workspace
+                    .entry(id)
+                    .expect("edited file")
+                    .has_unsaved_changes()
+            );
+            workspace.edit_extra_item(id, &key, edit(&shown));
+            let entry = workspace.entry(id).expect("restored file");
+            assert!(!entry.has_unsaved_changes());
+            assert_eq!(
+                entry
+                    .analysis
+                    .as_ref()
+                    .expect("restored analysis")
+                    .pending_encodings[0]
+                    .id,
+                question
+            );
+
+            workspace.set_encoding_for_file(id, Some(&question), LegacyEncoding::Windows1251);
+            workspace.edit_extra_item(id, &key, edit("Different"));
+            workspace.edit_extra_item(id, &key, edit("Привет"));
+            let entry = workspace.entry(id).expect("file with confirmed reading");
+            assert!(!entry.edits.extra_edits.contains_key(&key));
+            assert_eq!(
+                entry.decisions.encodings[&question].1,
+                LegacyEncoding::Windows1251
+            );
+        }
+    }
+}

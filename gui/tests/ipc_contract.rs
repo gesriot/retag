@@ -21,7 +21,7 @@ fn all_ui_commands_deserialize() {
             failures.push(format!("{cmd} {e}"));
         }
     }
-    assert_eq!(commands.len(), 50);
+    assert_eq!(commands.len(), 51);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -67,6 +67,10 @@ fn form_commands_preserve_tokens_cells_and_text() {
     assert!(matches!(
         serde_json::from_str::<UiCommand>(r#"{"cmd":"formFinish","ids":[1,2],"token":"view"}"#),
         Ok(UiCommand::FormFinish { ids, token }) if ids == [1,2] && token == "view"
+    ));
+    assert!(matches!(
+        serde_json::from_str::<UiCommand>(r#"{"cmd":"formReset","ids":[2,1],"token":"view"}"#),
+        Ok(UiCommand::FormReset { ids, token }) if ids == [2,1] && token == "view"
     ));
     for cmd in ["editSingle", "applyBatch", "applyBatchArtistRows"] {
         let old = format!(

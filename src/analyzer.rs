@@ -795,36 +795,6 @@ pub(crate) fn original_scalar_input(scanned: &ScannedFile, key: &str) -> Option<
     }
 }
 
-/// Compare the exact original text for an ordinary, independently identifiable key.
-pub(crate) fn original_lang_text<'a>(scanned: &'a ScannedFile, key: &str) -> Option<&'a str> {
-    let (kind, rest) = key.split_once(':')?;
-    let (lang, "") = rest.split_once(':')? else { return None };
-    if !scanned.ambiguous_boundaries.is_empty()
-        || scanned.id3v2_blocks.iter().any(|block| block.has_structural_error)
-        || (key == "COMM:und:" && scanned.id3v1.as_ref().is_some_and(|tag| tag.comment.is_some()))
-    {
-        return None;
-    }
-    let mut original = None;
-    for frame in scanned.id3v2_blocks.iter().flat_map(|block| &block.frames)
-        .filter(|frame| frame.target_v24_id.as_deref().unwrap_or(&frame.original_id) == kind)
-    {
-        let (language, description, text) = match &frame.content {
-            ParsedFrameContent::Comment { language, description, text, .. }
-            | ParsedFrameContent::UnsyncLyrics { language, description, text, .. } => (language, description, text),
-            _ => return None,
-        };
-        if !lang.eq_ignore_ascii_case(language) { continue; }
-        if description.needs_encoding_confirm || description.unicode_error.is_some() { return None; }
-        if !description.decoded_initial.is_empty() { continue; }
-        if original.is_some() || text.needs_encoding_confirm || text.unicode_error.is_some() {
-            return None;
-        }
-        original = Some(text.decoded_initial.as_str());
-    }
-    original
-}
-
 fn replaced_by_text_edit(id: &str, content: &ParsedFrameContent, edits: &ManualEdits) -> bool {
     match id {
         "TIT2" => edits.title.is_changed(),
@@ -1877,7 +1847,7 @@ pub fn analyze_and_plan(
                                     language: Some(lang.to_string()),
                                     description: Some(String::new()),
                                     editable_kind: Some(ExtraEditableKind::OrdinaryComment),
-                                    editable_values: Some(vec![txt.clone()]),
+                                    editable_values: Some(vec![norm.clone()]),
                                     unknown_genre_codes: vec![],
                                     transferable: true,
                                     included,
@@ -1964,7 +1934,7 @@ pub fn analyze_and_plan(
                                     language: Some(lang.to_string()),
                                     description: Some(String::new()),
                                     editable_kind: Some(ExtraEditableKind::OrdinaryLyrics),
-                                    editable_values: Some(vec![txt.clone()]),
+                                    editable_values: Some(vec![norm.clone()]),
                                     unknown_genre_codes: vec![],
                                     transferable: true,
                                     included,
@@ -4527,7 +4497,7 @@ fn build_lang_text_extra(
         } else {
             ExtraEditableKind::OrdinaryLyrics
         }),
-        editable_values: is_ordinary.then(|| vec![manual_text.unwrap_or(original).to_owned()]),
+        editable_values: is_ordinary.then(|| vec![text.clone()]),
         unknown_genre_codes: vec![],
         transferable: true,
         included,
@@ -7058,4 +7028,53 @@ fn keyed_source_content(
 fn _unused_helpers() {
     let _ = decode_latin1(&[]);
     let _ = decode_legacy(&[], LegacyEncoding::Latin1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mpeg::make_valid_mp3_frames;
+    use crate::tags::{scan_mp3_file, writer::serialize_id3v24};
+    use std::io::Cursor;
+
+    #[test]
+    fn edited_comments_and_lyrics_display_the_emitted_nfc_text() {
+        let source = ["COMM", "USLT"].map(|id| OutputFrame::LangText {
+            id: id.into(),
+            language: "eng".into(),
+            description: String::new(),
+            text: "Old".into(),
+            status_flags: FrameStatusFlags::default(),
+        });
+        let mut bytes = serialize_id3v24(&source, None).expect("test tag").bytes;
+        bytes.extend(make_valid_mp3_frames(6));
+        let scanned = scan_mp3_file(&mut Cursor::new(bytes)).expect("test file scan");
+        let mut edits = ManualEdits::default();
+        for lang in ["eng", "und"] {
+            edits.extra_edits.insert(
+                format!("COMM:{lang}:"),
+                FieldEdit::Set(ExtraEditValue::CommentText(" Cafe\u{301} ".into())),
+            );
+            edits.extra_edits.insert(
+                format!("USLT:{lang}:"),
+                FieldEdit::Set(ExtraEditValue::LyricsText(" Cafe\u{301} ".into())),
+            );
+        }
+        let (analysis, _) = analyze_and_plan(&scanned, &edits, &UserDecisions::default());
+        for key in edits.extra_edits.keys() {
+            let item = analysis
+                .extras
+                .iter()
+                .find(|item| &item.logical_key == key)
+                .expect("edited text");
+            assert_eq!(
+                item.editable_values.as_ref().expect("editable text"),
+                &[" Café "]
+            );
+            assert_eq!(item.result_value, " Café ");
+            assert!(
+                matches!(&item.emission, ExtraEmission::LangText { text, .. } if text == " Café ")
+            );
+        }
+    }
 }

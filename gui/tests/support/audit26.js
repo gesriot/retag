@@ -19,14 +19,21 @@ async function formShots26(kind) {
   if (!window.captureForm26) return;
   $('toasts').replaceChildren();
   $('btnFinishBatch').scrollIntoView({block:'nearest'});
-  for (const dark of [false,true]) {
-    h26.report('formAppearance26',{dark});
-    await h26.wait(() => window.formAppearance26 === dark
-      && matchMedia('(prefers-color-scheme: dark)').matches === dark, 'form theme');
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const name = kind + (dark ? '-dark' : '-light');
-    h26.report('formShot26',{name});
-    await h26.wait(() => window.formShot26 === name, 'screenshot '+name);
+  const style = document.createElement('style');
+  style.textContent = '* { transition: none !important; }';
+  document.head.appendChild(style);
+  try {
+    for (const dark of [false,true]) {
+      h26.report('formAppearance26',{dark});
+      await h26.wait(() => window.formAppearance26 === dark
+        && matchMedia('(prefers-color-scheme: dark)').matches === dark, 'form theme');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const name = kind + (dark ? '-dark' : '-light');
+      h26.report('formShot26',{name});
+      await h26.wait(() => window.formShot26 === name, 'screenshot '+name);
+    }
+  } finally {
+    style.remove();
   }
 }
 

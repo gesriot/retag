@@ -1539,6 +1539,24 @@ pub fn handle_ipc(
             push_selection_sync(state, eval, #[cfg(target_os = "macos")] menus);
         }
 
+        UiCommand::FormReset { ids, token } => {
+            let result = if ids == state.selected_ids {
+                state.ws.lock().unwrap().form_reset(&ids, &token)
+            } else {
+                Err(FormError::StaleToken)
+            };
+            match result {
+                Ok(_) => {
+                    state.invalidate_full_clear();
+                    push_sync(state, eval, #[cfg(target_os = "macos")] menus);
+                }
+                Err(error) => {
+                    show_form_error(error, eval);
+                    push_selection_sync(state, eval, #[cfg(target_os = "macos")] menus);
+                }
+            }
+        }
+
         UiCommand::KeepYearOnly { id } => {
             let mut ws = state.ws.lock().unwrap();
             if ws.is_saving(id) {

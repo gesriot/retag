@@ -750,6 +750,25 @@ impl Workspace {
         Ok(self.form_view(ids))
     }
 
+    /// Restore the drafts saved before the changed fields' sessions and close all sessions.
+    pub fn form_reset(&mut self, ids: &[u64], token: &str) -> Result<FormView, FormError> {
+        self.validate_form(ids, token)?;
+        let state = self
+            .form
+            .get_mut()
+            .expect("the form state mutex is never poisoned");
+        let mut sessions = std::mem::take(&mut state.fields);
+        for field in FormField::ALL {
+            if let Some(mut session) = sessions.remove(&field)
+                && session.mode(session.empty_replacement()) != FieldMode::Keep
+            {
+                session.explicit = Some(FieldMode::Keep);
+                session.apply_to_files(self);
+            }
+        }
+        Ok(self.form_view(ids))
+    }
+
     fn validate_form(&mut self, ids: &[u64], token: &str) -> Result<(), FormError> {
         let selection = self.form_selection(ids);
         let state = self
@@ -1283,6 +1302,48 @@ mod tests {
                 ws.entry(id).expect("the fixture was added").edits.album,
                 FieldEdit::Set("New".into())
             );
+        }
+    }
+
+    #[test]
+    fn resetting_batch_fields_restores_each_files_earlier_draft() {
+        let frames = vec![frame("TALB", &["Old"]), frame("TPOS", &["1/3"])];
+        let mut files = Files::new(&[frames.clone(), frames]);
+        let ws = &mut files.workspace;
+        let ids = &files.ids;
+        for (&id, text) in ids.iter().zip(["First", "Second"]) {
+            send(ws, &[id], input(FormField::Album, "value", text));
+        }
+        let drafts: Vec<_> = ids
+            .iter()
+            .map(|&id| ws.entry(id).expect("fixture").edits.clone())
+            .collect();
+        let before = ws.form_view(ids);
+        send(ws, ids, input(FormField::Album, "value", "New"));
+        let pending = send(ws, ids, mode(FormField::Disc, FieldMode::Clear));
+        assert_eq!(field(&pending, FormField::Album).mode, FieldMode::Replace);
+        assert_eq!(field(&pending, FormField::Disc).mode, FieldMode::Clear);
+        assert_eq!(ws.form_reset(ids, "expired"), Err(FormError::StaleToken));
+        assert_eq!(ws.form_view(ids), pending);
+
+        let reset = ws
+            .form_reset(ids, &pending.token)
+            .expect("reset current form");
+        assert_eq!(reset, before);
+        for (&id, draft) in ids.iter().zip(&drafts) {
+            assert_eq!(&ws.entry(id).expect("fixture").edits, draft);
+        }
+        let versions: Vec<_> = ids
+            .iter()
+            .map(|&id| ws.entry(id).expect("fixture").draft_version)
+            .collect();
+        assert_eq!(
+            ws.form_reset(ids, &reset.token)
+                .expect("reset inactive form"),
+            before
+        );
+        for (&id, version) in ids.iter().zip(versions) {
+            assert_eq!(ws.entry(id).expect("fixture").draft_version, version);
         }
     }
 
