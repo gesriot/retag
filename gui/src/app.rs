@@ -161,7 +161,7 @@ pub enum UserEvent {
 
 type SnapshotJob = (u64, u64, PathBuf, u64, u64, Arc<AtomicBool>);
 
-/// Bounded shared background pool for SHA-256 snapshots (Task 02 §3.2):
+/// Bounded shared background pool for SHA-256 snapshots:
 /// guarantees at most `available_parallelism().clamp(1, 4)` worker threads total even when
 /// 20 streaming 50-file import chunks arrive back-to-back!
 #[derive(Clone)]
@@ -1033,7 +1033,7 @@ pub fn handle_native_drop(
 }
 
 /// Prepare missing snapshots for a full-clear plan BEFORE displaying the one-time P0 confirmation modal
-/// so every P0 target's `snapshot_full_sha256` is verified and bound to the server token (Task 02 §1.3)!
+/// so every P0 target's `snapshot_full_sha256` is verified and bound to the server token.
 fn prepare_full_clear_snapshots_then_confirm(
     orig_frozen: FrozenSavePlan,
     from_summary: bool,
@@ -2080,7 +2080,7 @@ pub fn handle_ipc(
                     #[cfg(target_os = "macos")]
                     menus,
                 );
-                // Spec T10: continue close/remove on Unchanged too if zero unsaved edits remain!
+                // Continue close/remove on Unchanged too if zero unsaved edits remain.
                 if try_continue_after_save(
                     &after_action,
                     &after_remove_ids,
@@ -2103,7 +2103,7 @@ pub fn handle_ipc(
             // NEVER trusts a bare `confirmed_full_clear` boolean from JS!
             if !frozen.plan.full_clear_ids.is_empty() {
                 // If any file in the group still lacks a verified snapshot, compute snapshots FIRST
-                // so the one-time token binds every P0 file's exact snapshot hash (Task 02 §1.3)!
+                // so the one-time token binds every P0 file's exact snapshot hash.
                 if !frozen.plan.waiting_for_snapshots.is_empty() {
                     prepare_full_clear_snapshots_then_confirm(
                         frozen,
@@ -2212,7 +2212,7 @@ pub fn handle_ipc(
             }
             state.invalidate_full_clear();
             // Tag each file with (reload_req_seq, content_generation, draft_version) so late Ok/Err
-            // responses can NEVER clobber a newer reload, save, or draft edit (Task 02 §1.2)!
+            // responses can NEVER clobber a newer reload, save, or draft edit.
             let jobs: Vec<(u64, u64, u64, u64, PathBuf)> = {
                 let ws = state.ws.lock().unwrap();
                 let mut out = Vec::new();

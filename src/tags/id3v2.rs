@@ -1,4 +1,4 @@
-//! Complete ID3v2.2 / ID3v2.3 / ID3v2.4 parser per T1, T2, T3, T4, T5, T6.
+//! Complete ID3v2.2 / ID3v2.3 / ID3v2.4 parser.
 //!
 //! Key guarantees:
 //! - Strict synchsafe validation and header/footer matching (no guessing boundaries).
@@ -114,7 +114,7 @@ impl BlobData {
     }
 }
 
-/// Decoded text string retaining raw bytes and encoding metadata for T3 confirmation & P4 checks.
+/// Decoded text string retaining raw bytes and encoding metadata for encoding confirmation & P4 checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RawTextComponent {
@@ -369,7 +369,7 @@ pub enum ParsedFrameContent {
     Mcdi {
         toc: BlobData,
     },
-    /// `GEOB` / `GEO` general encapsulated object (opaque logical payload preserved per T4;
+    /// `GEOB` / `GEO` general encapsulated object (opaque logical payload preserved;
     /// description extracted ONLY for uniqueness key checking, internal encoding NOT rewritten!).
     Geob {
         description_key: Option<String>,
@@ -384,12 +384,12 @@ pub enum ParsedFrameContent {
         /// Exact original 10-byte v2.4 header if it can be copied whole (v2.4 without unsync/DLI).
         exact_v24_header: Option<[u8; 10]>,
     },
-    /// `TSIZ` / `TSI` — obsolete computed file size; auto-excluded with summary notice per T4.
+    /// `TSIZ` / `TSI` — obsolete computed file size; auto-excluded with summary notice.
     AutoExcludedObsolete {
         reason: String,
         display_value: String,
     },
-    /// `SEEK`, `ASPI`, `SIGN` — allowed untouched in unchanged P4, require decision on rebuild per T1/T4.
+    /// `SEEK`, `ASPI`, `SIGN` — allowed untouched in unchanged P4, require decision on rebuild.
     DependentFrame {
         reason: String,
         raw_payload: BlobData,
@@ -418,10 +418,10 @@ pub struct RawId3v2Frame {
     pub payload_strip_unsync: bool,
     pub status_flags: FrameStatusFlags,
     pub format_flags: FrameFormatFlags,
-    /// Exact original 10-byte header for v2.4 frames without tag/frame unsync or DLI (for T4 byte-exact verification).
+    /// Exact original 10-byte header for v2.4 frames without tag/frame unsync or DLI (for byte-exact verification).
     pub exact_v24_header: Option<[u8; 10]>,
     /// Exact original logical payload (after single-pass unsync & DLI removal) stored whenever
-    /// `status_flags.read_only` is set, so T4 read-only payload integrity is enforced byte-for-byte
+    /// `status_flags.read_only` is set, so read-only payload integrity is enforced byte-for-byte
     /// without extra RAM overhead on normal non-read-only frames!
     #[serde(default)]
     pub readonly_logical_payload: Option<BlobData>,
@@ -526,7 +526,7 @@ fn is_valid_frame_id_3(bytes: &[u8; 3]) -> bool {
         .all(|&b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
-/// Complete standard ID3v2.2 -> ID3v2.4 frame ID mapping table (T4).
+/// Complete standard ID3v2.2 -> ID3v2.4 frame ID mapping table.
 /// Unlisted v2.2 IDs return None and are NOT mechanically padded to 4 letters!
 pub fn map_v22_to_v24_id(id3: &str) -> Option<&'static str> {
     match id3 {
@@ -543,7 +543,7 @@ pub fn map_v22_to_v24_id(id3: &str) -> Option<&'static str> {
         "TYE" => Some("TYER"), // combined into TDRC in analyzer
         "TDA" => Some("TDAT"), // combined into TDRC in analyzer
         "TIM" => Some("TIME"), // combined into TDRC in analyzer
-        "TRD" => Some("TRDA"), // legacy recording dates -> requires decision per T5
+        "TRD" => Some("TRDA"), // legacy recording dates -> requires decision
         "TOR" => Some("TDOR"),
         "TCO" => Some("TCON"),
         "TCM" => Some("TCOM"),
@@ -606,7 +606,7 @@ pub fn map_id_to_v24(version: Id3v2Version, id: &str) -> Option<String> {
     }
 }
 
-/// Compatible v2.3 binary frames whose logical payload is preserved with rebuilt v2.4 header (T4).
+/// Compatible v2.3 binary frames whose logical payload is preserved with rebuilt v2.4 header.
 pub fn is_v23_compatible_opaque(id: &str) -> bool {
     matches!(
         id,
@@ -614,13 +614,13 @@ pub fn is_v23_compatible_opaque(id: &str) -> bool {
     )
 }
 
-/// Dependent frames that cannot be blindly copied on rebuild (T1/T4).
+/// Dependent frames that cannot be blindly copied on rebuild.
 pub fn is_dependent_frame(id: &str) -> bool {
     matches!(id, "SEEK" | "ASPI" | "SIGN")
 }
 
 /// Check if an ID3v2 frame ID falls under the parsed text/URL/known-structure rules
-/// (NEVER allowed to be treated as opaque passthrough in v2.4 per T4!).
+/// (NEVER allowed to be treated as opaque passthrough in v2.4).
 fn is_general_text_id(id: &str) -> bool {
     (id.starts_with('T') && id != "TXXX" && id != "TIPL" && id != "TMCL" && id != "IPLS")
         || id == "GRP1"
@@ -630,7 +630,7 @@ fn is_general_url_id(id: &str) -> bool {
     id.starts_with('W') && id != "WXXX"
 }
 
-/// Convert v2.2 3-char PIC format to APIC MIME type (T4).
+/// Convert v2.2 3-char PIC format to APIC MIME type.
 fn v22_pic_format_to_mime(fmt: &[u8; 3]) -> String {
     let s = std::str::from_utf8(fmt).unwrap_or("").trim();
     match s.to_ascii_uppercase().as_str() {
@@ -971,7 +971,7 @@ fn parse_id3v2_from_header<R: Read + Seek>(
         return unparsed_extension_block(reader, block, INVALID_EXT_PADDING.into());
     }
 
-    // Reliably empty check (T1/T8): zero frames, no structural error, no unsupported flags
+    // Reliably empty check: zero frames, no structural error, no unsupported flags
     block.is_reliably_empty =
         block.frames.is_empty() && !block.has_structural_error && !block.has_unsupported_header_flags;
 
@@ -1349,7 +1349,7 @@ fn parse_frames_streaming<R: Read + Seek>(
         let payload_file_offset = body_file_offset + (pos + hdr_len) as u64;
         let frame_file_offset = body_file_offset + pos as u64;
 
-        // Per T4: for v2.4, determine whether this frame needs single-pass unsync removal
+        // For v2.4, determine whether this frame needs single-pass unsync removal
         let strip_unsync_v24 =
             block.version == Id3v2Version::V2_4 && (block.has_unsync || format_flags.unsync);
 
@@ -1408,7 +1408,7 @@ fn parse_frames_streaming<R: Read + Seek>(
             let mut raw_data = vec![0u8; raw_frame_size];
             reader.read_exact(&mut raw_data)?;
 
-            // Handle v2.4 DLI + single-pass unsync (T4!)
+            // Handle v2.4 DLI + single-pass unsync
             let (logical_slice, dli_err, data_file_off) = if block.version == Id3v2Version::V2_4 {
                 match extract_v24_logical_payload(&raw_data, format_flags.dli, strip_unsync_v24) {
                     Ok((logical, dli_len)) => {
@@ -2435,7 +2435,7 @@ fn parse_involved_people(id: &str, payload: &[u8]) -> ParsedFrameContent {
     }
     let enc = payload[0];
     let parts = split_text_values(&payload[1..], enc);
-    // Per T4: "IPL/IPLS с нечётным или повреждённым списком пар не переносится автоматически."
+    // IPL/IPLS with an odd or damaged list of pairs is never transferred automatically.
     if parts.is_empty() || parts.len() % 2 != 0 {
         return ParsedFrameContent::Unsupported {
             reason: format!(

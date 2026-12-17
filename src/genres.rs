@@ -1,5 +1,5 @@
 //! Full ID3v1 + Winamp genre table (codes 0..=191) and TCON parsing/formatting
-//! per ID3v2.2, ID3v2.3, ID3v2.4 and specification section T4.
+//! per ID3v2.2, ID3v2.3 and ID3v2.4.
 
 /// Complete ID3v1 + Winamp 5.6 genre list (codes 0..=191).
 /// Source: Hydrogenaudio ID3v1 specification & Winamp extensions.
@@ -216,7 +216,7 @@ pub struct ParsedGenre {
     /// Stored/display string value (e.g. "Rock", "Remix", "200", "Progressive Metal").
     pub value: String,
     /// UI-only hint when a numeric genre code 192..=254 was encountered.
-    /// Per T4: NEVER written to TCON or any extra frame.
+    /// NEVER written to TCON or any extra frame.
     pub unknown_code: bool,
 }
 
@@ -236,7 +236,7 @@ impl ParsedGenre {
     }
 }
 
-/// Resolve an ID3v1 genre byte per T4.
+/// Resolve an ID3v1 genre byte.
 /// - 255 => None (absent)
 /// - 0..=191 => Some(named genre from ID3V1_GENRES)
 /// - 192..=254 => Some(decimal string with unknown_code = true)
@@ -269,12 +269,10 @@ fn resolve_token_code(token: &str) -> Option<ParsedGenre> {
                 if let Some(name) = ID3V1_GENRES.get(n as usize) {
                     Some(ParsedGenre::named(*name))
                 } else if (192..=254).contains(&n) {
+                    // Codes 192–254 have no name and stay a decimal string in TCON.
                     Some(ParsedGenre::unknown_numeric(n as u8))
                 } else if n == 255 {
-                    // 255 means no genre in ID3v1; preserve literal if explicitly written in TCON?
-                    // Actually in TCON "(255)" is undefined/absent; keep None if bare 255?
-                    // Wait: T4 says "Отсутствующие значения вроде жанра 255 не считаются потерянными метаданными."
-                    // And "Коды 192–254 сохраняются в TCON только как десятичная строка".
+                    // 255 means no genre: the value is absent, not lost metadata.
                     None
                 } else {
                     Some(ParsedGenre::named(token))

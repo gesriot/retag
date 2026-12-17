@@ -1,6 +1,6 @@
 //! Core domain model for Retag: validated numbers/dates, source origins,
 //! basic fields, extra metadata items, manual edit log, user decisions,
-//! and the 3-axis file state machine (T10).
+//! and the 3-axis file state machine.
 
 use crate::encoding::{EncodingAnalysis, LegacyEncoding, nfc_eq, to_nfc};
 use crate::fs_macos::{FileIdentity, FileSnapshot, FsRestriction};
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 // ============================================================================
-// Track / Disc Numbers (T5)
+// Track / Disc Numbers
 // ============================================================================
 
 /// Parsed and validated track or disc number (`N` or `N/M`, positive integers, `M >= N`).
@@ -41,14 +41,14 @@ impl TrackDiscNumber {
     }
 
     /// Parse a source tag TRCK/TPOS value.
-    /// Per T4: "Пустые/нулевые исходные номера означают отсутствие значения.
-    /// Ошибочные ненулевые номера не отбрасываются молча."
+    /// Empty or zero source numbers mean the value is absent; an invalid non-zero number
+    /// is kept as an error, never dropped silently.
     pub fn parse_source(input: &str, field_name_ru: &str) -> Option<Self> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
             return None;
         }
-        // Check pure-zero source values like "0", "00", "0/0", "00/00" -> absent per T4
+        // Check pure-zero source values like "0", "00", "0/0", "00/00" -> absent
         if let Some((a, b)) = trimmed.split_once('/') {
             let a_t = a.trim();
             let b_t = b.trim();
@@ -101,7 +101,7 @@ impl TrackDiscNumber {
         self.error.is_none() && self.number.is_some()
     }
 
-    /// Check if two valid TrackDiscNumbers are numerically compatible per T3:
+    /// Check if two valid TrackDiscNumbers are numerically compatible:
     /// - `03` and `3` => identical numeric value
     /// - `3` and `3/12` => compatible, `3/12` is more specific
     /// - `3/12` and `3/13` => incompatible!
@@ -123,7 +123,7 @@ impl TrackDiscNumber {
         }
     }
 
-    /// Format a number with minimum width (left zero-padded, never truncated per T5).
+    /// Format a number with minimum width (left zero-padded, never truncated).
     pub fn format_autonumber(
         new_n: u32,
         existing: Option<&TrackDiscNumber>,
@@ -142,7 +142,7 @@ impl TrackDiscNumber {
         let n_formatted = format!("{new_n:0width$}", width = target_n_w);
 
         let raw = if let Some(new_m) = set_total {
-            // Per spec: "Для нового знаменателя используется обычная запись без добавочных нулей."
+            // A new denominator is written plainly, without leading zeros.
             format!("{n_formatted}/{new_m}")
         } else if let Some(old_m) = existing.and_then(|e| e.total) {
             // Keep existing denominator (and its old width if keep_leading_zeros is ON;
@@ -170,7 +170,7 @@ fn is_all_ascii_digits(s: &str) -> bool {
 }
 
 // ============================================================================
-// Dates (T5)
+// Dates
 // ============================================================================
 
 /// Structured ISO-8601 recording date (`TDRC`, or combined `TYER` + `TDAT` + `TIME`).
@@ -397,7 +397,7 @@ impl DateValue {
         })
     }
 
-    /// Combine ID3v2.2/v2.3 TYER (`YYYY`) + optional TDAT (`DDMM`) + optional TIME (`HHMM`) per T5.
+    /// Combine ID3v2.2/v2.3 TYER (`YYYY`) + optional TDAT (`DDMM`) + optional TIME (`HHMM`).
     pub fn from_legacy_parts(
         tyer: Option<&str>,
         tdat: Option<&str>,
@@ -481,7 +481,7 @@ impl DateValue {
         }
     }
 
-    /// Check if two valid dates agree on all shared components (T3).
+    /// Check if two valid dates agree on all shared components.
     /// Returns `Some(prefer_b)` if compatible (`prefer_b == true` iff `b` is strictly more specific),
     /// or `None` if any shared component disagrees.
     pub fn compare_compatible(a: &Self, b: &Self) -> Option<bool> {
@@ -528,7 +528,7 @@ impl DateValue {
         Ok(year)
     }
 
-    /// Replace only the year component, keeping valid month/day/time per T5.
+    /// Replace only the year component, keeping valid month/day/time.
     /// If the draft keeps only the year, drop month/day/time explicitly.
     pub fn with_replaced_year(&self, new_year_str: &str, keep_year_only: bool) -> Result<Self, String> {
         let y = Self::parse_year_input(new_year_str)?;
@@ -982,7 +982,7 @@ pub enum ExtraEmission {
         payload: BlobData,
         exact_v24_header: Option<[u8; 10]>,
     },
-    /// Untouched valid-P4 read-only frame preserved with its exact original logical payload & status flags (T4).
+    /// Untouched valid-P4 read-only frame preserved with its exact original logical payload & status flags.
     VerbatimReadOnly {
         id: String,
         status_flags: FrameStatusFlags,
@@ -1135,7 +1135,7 @@ pub struct AnalyzedFile {
     /// Non-blocking notes (e.g. ID3v1 not selected by priority, merged identical copies, compatible refinements)
     pub auto_notes: Vec<String>,
 
-    // Readiness & Profile flags (T1, T10)
+    // Readiness & Profile flags
     pub input_errors: Vec<FieldError>,
     pub decisions: Vec<DecisionItem>,
     pub unsupported_reasons: Vec<String>,
@@ -1187,7 +1187,7 @@ impl AnalyzedFile {
 }
 
 // ============================================================================
-// T10 Three-Axis File State & Workspace Record
+// Three-Axis File State & Workspace Record
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1219,7 +1219,7 @@ pub enum ReadinessKind {
     Unsupported,
 }
 
-/// Primary badge computed according to T10 exact display priority:
+/// Primary badge by display priority:
 /// 1. Active loading/saving
 /// 2. Current readiness problem
 /// 3. WriteError from last operation
@@ -1371,11 +1371,8 @@ impl FileEntry {
         }
         if let Some(ref a) = self.analysis {
             if a.has_ambiguous_boundary || !a.unsupported_reasons.is_empty() {
-                // Unsupported structure alone? Wait: check spec "Когда показывается сводка":
-                // "Если хотя бы одному файлу нужен перенос непустых старых/альтернативных блоков
-                // или осталось исходное решение (кодировка, конфликт источников, некорректное
-                // исходное значение, выбор переносимых данных), открывается одна сводка на всю группу."
-                // "Ошибки ручного ввода, недоступность пути и неподдерживаемый тип файла сами по себе сводку не открывают"
+                // An unsupported structure alone does not open the summary: only non-empty
+                // legacy or alternative blocks to transfer or an open decision do.
                 return a.has_legacy_or_alt_non_empty_blocks || !a.decisions.is_empty();
             }
             a.has_legacy_or_alt_non_empty_blocks || !a.decisions.is_empty()
@@ -1475,7 +1472,7 @@ impl FileEntry {
             ReadinessKind::Loading | ReadinessKind::Ready => {}
         }
 
-        // 3. WriteError from last operation (does not turn into InputError per T10!)
+        // 3. WriteError from last operation (does not turn into InputError)
         if let LastOperation::WriteError(ref msg) = self.last_op {
             return StatusBadge {
                 level: "err".into(),
@@ -1566,7 +1563,7 @@ pub fn normalize_user_string_list(items: &[String]) -> Vec<String> {
 }
 
 /// Preview splitting a legacy string on `/` (trims surrounding whitespace, preserves order).
-/// Returns `(parts, has_empty_part)` per T4.
+/// Returns `(parts, has_empty_part)`.
 pub fn preview_slash_split(s: &str) -> (Vec<String>, bool) {
     let parts: Vec<String> = s.split('/').map(|p| p.trim().to_string()).collect();
     let has_empty = parts.iter().any(|p| p.is_empty());

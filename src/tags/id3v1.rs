@@ -1,4 +1,4 @@
-//! ID3v1 / ID3v1.1 parser per T1, T2, T3, T4.
+//! ID3v1 / ID3v1.1 parser.
 
 use crate::encoding::{has_non_ascii, sha256_hex};
 use crate::genres::{ParsedGenre, genre_from_id3v1_byte};
@@ -37,7 +37,7 @@ pub struct Id3v1Tag {
     pub offset: u64,
     pub len: u64,
     pub is_v1_1: bool,
-    /// True if reliably empty per T1:
+    /// True if reliably empty:
     /// - Case A: all text fields empty (after trailing 0x00/0x20 strip), no track, genre == 255
     /// - Case B (product rule): exact `TAG` + 125 zero bytes (0x00), including genre == 0
     pub is_reliably_empty: bool,
@@ -79,7 +79,7 @@ impl Id3v1Tag {
     }
 }
 
-/// Strip trailing 0x00 and 0x20 bytes from fixed-length ID3v1 text field (T3).
+/// Strip trailing 0x00 and 0x20 bytes from fixed-length ID3v1 text field.
 /// Keep internal spaces and any bytes after an internal NUL for source accounting.
 fn strip_id3v1_padding(slice: &[u8]) -> &[u8] {
     let end = slice.iter().rposition(|&byte| !matches!(byte, 0 | b' '))
@@ -93,7 +93,7 @@ pub fn parse_id3v1(bytes: &[u8], offset: u64) -> Option<Id3v1Tag> {
         return None;
     }
 
-    // Product rule T1: exact `TAG` + 125 zero bytes is reliably empty and does NOT produce Blues!
+    // Product rule: exact `TAG` + 125 zero bytes is reliably empty and does NOT produce Blues!
     let all_125_zero = bytes[3..128].iter().all(|&b| b == 0x00);
     if all_125_zero {
         return Some(Id3v1Tag {
@@ -135,9 +135,9 @@ pub fn parse_id3v1(bytes: &[u8], offset: u64) -> Option<Id3v1Tag> {
     let genre_byte = bytes[127];
     let genre = genre_from_id3v1_byte(genre_byte);
 
-    // Reliably empty Case A (T1): all text fields empty, no track, genre == 255.
+    // Reliably empty Case A: all text fields empty, no track, genre == 255.
     // Note: Spaces-only text fields + genre == 0 is NOT all_125_zero, so genre == Some("Blues")
-    // and is_reliably_empty == false! Matches T1/T9 exactly!
+    // and is_reliably_empty == false.
     let is_reliably_empty = title.is_none()
         && artist.is_none()
         && album.is_none()

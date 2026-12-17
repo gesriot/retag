@@ -1,4 +1,4 @@
-//! Container tag scanner (T2 & T8): detects all leading and trailing tag blocks
+//! Container tag scanner: detects all leading and trailing tag blocks
 //! with strict boundary verification and computes the exact preserved byte range.
 
 pub mod apev2;
@@ -26,14 +26,14 @@ pub struct ScannedFile {
     pub apev2_blocks: Vec<ApeV2Block>,
     pub lyrics3_blocks: Vec<Lyrics3Block>,
     /// Any ambiguous/corrupted tag boundaries detected at leading/trailing edges.
-    /// Per T2 & T8: non-empty => file cannot be safely saved (blocks are NEVER cut by guessing).
+    /// Non-empty => file cannot be safely saved (blocks are NEVER cut by guessing).
     pub ambiguous_boundaries: Vec<String>,
     /// Exact preserved byte range `[preserved_start .. preserved_start + preserved_len]`.
     pub preserved_start: u64,
     pub preserved_len: u64,
     /// Exact SHA-256 of ALL external tag regions (`[0..preserved_start]` + `[preserved_end..file_size]`)
     /// plus exact layout coordinates (`file_size`, `preserved_start`, `preserved_len`).
-    /// Used to prove that background snapshot hashing sees the EXACT same tag version as Phase-1 indexing (T8).
+    /// Used to prove that background snapshot hashing sees the EXACT same tag version as Phase-1 indexing.
     pub tag_regions_sha256: String,
     /// SHA-256 of leading 8 KiB + trailing 8 KiB of the preserved region, anchored at Phase-1 scan time.
     pub preserved_edges_sha256: String,

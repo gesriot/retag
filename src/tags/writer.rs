@@ -1,4 +1,4 @@
-//! ID3v2.4 + UTF-8 output serializer (profile P0 and P4 per T1 & T4)
+//! ID3v2.4 + UTF-8 output serializer (profiles P0 and P4)
 //! and post-write verification against the written temp file.
 
 use crate::encoding::{Sha256Hasher, sha256_hex};
@@ -79,7 +79,7 @@ pub enum OutputFrame {
         exact_v24_header: Option<[u8; 10]>,
     },
     /// Untouched valid-P4 read-only frame preserved with its exact original logical payload
-    /// and status flags per T4 (e.g. UTF-8 text frame with trailing NUL byte).
+    /// and status flags (e.g. UTF-8 text frame with trailing NUL byte).
     VerbatimReadOnly {
         id: String,
         status_flags: FrameStatusFlags,
@@ -89,7 +89,7 @@ pub enum OutputFrame {
 }
 
 /// Expectation recorded during serialization so post-write disk verification checks
-/// exact logical payloads (and exact headers for whole-copied v2.4 frames) per T4!
+/// exact logical payloads (and exact headers for whole-copied v2.4 frames).
 #[derive(Debug, Clone)]
 pub struct OpaqueVerificationExpectation {
     pub id: String,
@@ -98,7 +98,7 @@ pub struct OpaqueVerificationExpectation {
     pub expected_exact_header: Option<[u8; 10]>,
 }
 
-/// Expectation recorded for untouched read-only frames preserved verbatim (T4).
+/// Expectation recorded for untouched read-only frames preserved verbatim.
 #[derive(Debug, Clone)]
 pub struct ReadOnlyVerificationExpectation {
     pub id: String,
@@ -204,7 +204,7 @@ fn make_v24_frame_header(id: &str, payload_len: usize, status: FrameStatusFlags)
         sz[2],
         sz[3],
         status.to_v24_byte(),
-        0x00, // Format flags MUST be 0 per T1/P4!
+        0x00, // Format flags MUST be 0 in P4.
     ])
 }
 
@@ -474,7 +474,7 @@ pub fn serialize_id3v24(
     out.extend_from_slice(b"ID3");
     out.push(4); // ID3v2.4
     out.push(0); // revision 0
-    out.push(0); // header flags MUST be 0 per T1/P4!
+    out.push(0); // header flags MUST be 0 in P4.
     out.extend_from_slice(&encode_synchsafe(body.len() as u32));
     out.extend_from_slice(&body);
 
@@ -486,9 +486,9 @@ pub fn serialize_id3v24(
     })
 }
 
-/// Verify the staged temp file on disk per T1, T4, and T8:
+/// Verify the staged temp file on disk:
 /// - Reads the ACTUAL tag bytes `[0 .. expected_tag_bytes.len()]` from `temp_path` and checks
-///   exact byte-for-byte equality with `expected_tag_bytes` (closes findings 3 and 4).
+///   exact byte-for-byte equality with `expected_tag_bytes`.
 /// - Independently parses `temp_path` and verifies P0 or strict P4 profile (UTF-8 text, zero
 ///   tag/frame format flags, no structural errors).
 /// - Independently checks every opaque frame's actual on-disk 10-byte header, logical payload
@@ -508,7 +508,7 @@ pub fn verify_written_temp_file(
     )
 }
 
-/// Full verification including preserved-region SHA-256 comparison (T8).
+/// Full verification including preserved-region SHA-256 comparison.
 pub fn verify_written_temp_file_full(
     temp_path: &Path,
     expected_tag_bytes: &[u8],
@@ -528,7 +528,7 @@ pub fn verify_written_temp_file_full(
 }
 
 /// Complete post-write verification against BOTH the serialized tag bytes AND the source-derived
-/// accounting expectations + read-only locks (Task 03 §2.4 & T8)!
+/// accounting expectations + read-only locks.
 pub fn verify_written_temp_file_with_accounting(
     temp_path: &Path,
     expected_tag_bytes: &[u8],
@@ -661,7 +661,7 @@ pub fn verify_written_temp_file_with_accounting(
             ));
         }
 
-        // Verify parsed text frames use encoding=3 (UTF-8) without Unicode errors (T1/P4)
+        // Verify parsed text frames use encoding=3 (UTF-8) without Unicode errors (P4)
         match &frame.content {
             ParsedFrameContent::Text {
                 encoding_byte,
@@ -831,7 +831,7 @@ pub fn verify_written_temp_file_with_accounting(
         }
     }
 
-    // 6. Verify independently parsed disk frames against original source accounting expectations (Task 03 §2.4)!
+    // 6. Verify independently parsed disk frames against original source accounting expectations.
     if let Some(acc) = accounting {
         verify_parsed_frames_against_accounting(&blk.frames, acc)?;
     }
@@ -1008,7 +1008,7 @@ fn parsed_accounting_content(frame: &RawId3v2Frame) -> Option<ExpectedContent> {
 }
 
 /// Independently parse serialized ID3v2.4 tag bytes in memory and verify them against
-/// source-derived accounting expectations BEFORE creating or replacing any file on disk (Task 03 §2.4)!
+/// source-derived accounting expectations BEFORE creating or replacing any file on disk.
 pub fn verify_serialized_tag_against_accounting(
     tag_bytes: &[u8],
     acc: &SourceAccountingExpectations,

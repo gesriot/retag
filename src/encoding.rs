@@ -23,7 +23,7 @@ impl LegacyEncoding {
     }
 }
 
-/// Confidence level of heuristic encoding suggestion (T3: always indicates uncertainty).
+/// Confidence level of heuristic encoding suggestion (always indicates uncertainty).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HeuristicConfidence {
@@ -116,10 +116,8 @@ pub fn decode_utf16_with_bom_strict(bytes: &[u8]) -> Result<String, String> {
     decode_utf16_units_strict(data, be)
 }
 
-/// Decode strict UTF-16BE without BOM (ID3v2 encoding = 2).
-/// Tolerates leading FEFF BOM if present per common encoders? Wait: spec ID3v2.4 says UTF-16BE without BOM.
-/// If a stray FEFF appears at start, U+FEFF is valid Unicode (ZWNBSP); strip leading BOM only if needed,
-/// wait — strict spec says without BOM so we decode directly as big-endian code units without U+FFFD!
+/// Decode strict UTF-16BE (ID3v2 encoding = 2). A leading FE FF byte order mark is skipped;
+/// a broken surrogate pair is an error, never U+FFFD.
 pub fn decode_utf16be_strict(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() {
         return Ok(String::new());
@@ -257,7 +255,7 @@ fn score_western_latin1(bytes: &[u8]) -> i32 {
     score
 }
 
-/// Analyze suspicious non-ASCII bytes from ID3v1 or encoding=0 frame per T3.
+/// Analyze suspicious non-ASCII bytes from ID3v1 or encoding=0 frame.
 /// Never auto-approves saving; produces declared/preliminary reading, Windows-1251,
 /// and UTF-8 (only when valid UTF-8!), plus heuristic suggestion with uncertainty.
 pub fn analyze_legacy_encoding(bytes: &[u8]) -> EncodingAnalysis {
@@ -331,13 +329,13 @@ pub fn analyze_legacy_encoding(bytes: &[u8]) -> EncodingAnalysis {
     }
 }
 
-/// Normalize human text to Unicode NFC (used for comparison and newly entered/edited text per T3).
+/// Normalize human text to Unicode NFC (used for comparison and newly entered/edited text).
 pub fn to_nfc(s: &str) -> String {
     s.nfc().collect()
 }
 
 /// Compare two human text strings for canonical NFC equality (no NFKC, no case folding,
-/// no whitespace collapsing, no punctuation changes per T3).
+/// no whitespace collapsing, no punctuation changes).
 pub fn nfc_eq(a: &str, b: &str) -> bool {
     if a == b {
         return true;

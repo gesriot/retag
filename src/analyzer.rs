@@ -1,8 +1,8 @@
-//! Complete T1–T7 analyzer and output-frame builder.
+//! Tag analyzer and output-frame builder.
 //!
 //! Resolves source candidates across ID3v2.4 / v2.3 / v2.2 / ID3v1.1 / ID3v1 / APEv2 / Lyrics3,
-//! applies T3 priority & compatible refinements, detects real conflicts and legacy non-ASCII
-//! encoding confirmations, validates T4/T5/T6/T7 constraints, enforces manual edit priority,
+//! applies source priority & compatible refinements, detects real conflicts and legacy non-ASCII
+//! encoding confirmations, validates format constraints, enforces manual edit priority,
 //! and constructs the exact P0/P4 output frames for `tags::writer`.
 
 use crate::encoding::{
@@ -313,7 +313,7 @@ fn decl_values_ru(n: usize) -> &'static str {
 }
 
 /// Canonical conflict fingerprint component for a text list preserving exact element count & boundaries
-/// so `["A / B"]` and `["A", "B"]` NEVER hash to the same fingerprint (Task 03 §2.2)!
+/// so `["A / B"]` and `["A", "B"]` NEVER hash to the same fingerprint.
 fn text_list_conflict_fp_part(vals: &[String]) -> String {
     format!("{vals:?}")
 }
@@ -365,7 +365,7 @@ fn format_pcnt_counter(bytes: &[u8]) -> String {
 
 /// True ONLY when a `read-only` source frame's exact logical payload can be emitted verbatim in P4
 /// (ID3v2.4 + UTF-8 for parsed text, same v2.4 frame ID, zero Unicode errors) without modifying
-/// a single logical payload byte (T4 & Task 03 §2.3)!
+/// a single logical payload byte.
 fn is_readonly_frame_p4_compatible(f: &RawId3v2Frame) -> bool {
     if !f.status_flags.read_only || f.readonly_logical_payload.is_none() {
         return false;
@@ -1059,7 +1059,7 @@ pub fn analyze_and_plan(
     let has_source_meaningful =
         scanned.has_any_blocks() && !scanned.has_only_reliably_empty_blocks();
 
-    // Check if the tag will need rebuilding (before evaluating dependent frames per T1!)
+    // Check if the tag will need rebuilding (before evaluating dependent frames)
     // Notice: if there are no edits, no decisions changing content, AND source is strictly P0 or P4,
     // we still check if there are any intrinsic conflicts/invalid values inside that single P4 block!
     // We'll first resolve all basic & extra fields, then finalize `is_already_compliant_unchanged`
@@ -1082,7 +1082,7 @@ pub fn analyze_and_plan(
 
     // Extra frames collected for section 3
     let mut extra_v2_frames: Vec<(SourceOrigin, &RawId3v2Frame)> = Vec::new();
-    // Exact lookup of every source RawId3v2Frame by `(block_offset, frame_index)` for universal T4 read-only checks
+    // Exact lookup of every source RawId3v2Frame by `(block_offset, frame_index)` for universal read-only checks
     let mut raw_frame_by_pos: HashMap<(u64, usize), &RawId3v2Frame> = HashMap::new();
 
     for blk in &scanned.id3v2_blocks {
@@ -1216,7 +1216,7 @@ pub fn analyze_and_plan(
 
     }
 
-    // Add ID3v1 candidates (lowest priority per T3)
+    // Add ID3v1 candidates (lowest priority)
     if let Some(ref v1) = scanned.id3v1 {
         if !v1.is_reliably_empty {
             let v1_kind = if v1.is_v1_1 {
@@ -1276,7 +1276,7 @@ pub fn analyze_and_plan(
         }
     }
 
-    // Sort all candidate lists by T3 priority
+    // Sort all candidate lists by source priority
     title_cands.sort_by_key(|c| c.origin.priority_key());
     artist_cands.sort_by_key(|c| c.origin.priority_key());
     album_cands.sort_by_key(|c| c.origin.priority_key());
@@ -1286,7 +1286,7 @@ pub fn analyze_and_plan(
     other_pic_cands.sort_by_key(|c| c.origin.priority_key());
 
     // ========================================================================
-    // 2. Resolve each basic field (with manual edit priority & T4 status flag checks!)
+    // 2. Resolve each basic field (with manual edit priority & status flag checks)
     // ========================================================================
     let mut basic_flag_checks: Vec<(
         &'static str,
@@ -1554,7 +1554,7 @@ pub fn analyze_and_plan(
                 });
             }
             (Some("TRDA"), ParsedFrameContent::Text { values, .. }) => {
-                // T5: TRDA is legacy free-form recording dates -> requires decision (exclude or skip)
+                // TRDA is legacy free-form recording dates -> requires decision (exclude or skip)
                 let val_str = values
                     .iter()
                     .map(|v| v.decoded_initial.as_str())
@@ -2099,7 +2099,7 @@ pub fn analyze_and_plan(
         mcdi_item_index = idx_opt;
     }
 
-    // --- 3k. UFID, PRIV, POPM, GEOB (keyed binary/opaque frames per T4/T6) ---
+    // --- 3k. UFID, PRIV, POPM, GEOB (keyed binary/opaque frames) ---
     for (owner, mut group) in ufid_groups {
         group.sort_by_key(|(o, _)| o.priority_key());
         build_keyed_opaque_extra("UFID", "Уникальный идентификатор (UFID)", &owner, &group, decisions, &mut conflicts, &mut auto_notes, &mut decision_items, &mut extras);
@@ -2289,7 +2289,7 @@ pub fn analyze_and_plan(
         }
     }
 
-    // --- 3m. Unparsed ID3 data and alternative blocks (T2, T3 & T7) ---
+    // --- 3m. Unparsed ID3 data and alternative blocks ---
     if let Some(v1) = &scanned.id3v1 {
         let version = if v1.is_v1_1 { "ID3v1.1" } else { "ID3v1" };
         for source in v1.text_fields().filter(|source| source.field.has_internal_nul()) {
@@ -2546,7 +2546,7 @@ pub fn analyze_and_plan(
     }
 
     // ========================================================================
-    // 4. Pictures: Front cover (type 3) + Other pictures (type != 3) & T6 constraints
+    // 4. Pictures: Front cover (type 3) + Other pictures (type != 3) & their constraints
     // ========================================================================
     let (mut front_cover, front_cover_win_pos) = resolve_pictures(
         &front_pic_cands,
@@ -2656,7 +2656,7 @@ pub fn analyze_and_plan(
     };
     let mut excluded_basic_fids: HashSet<&'static str> = HashSet::new();
 
-    // Universal T4 read-only logical-payload control for basic fields & front cover (Task 03 §2.3):
+    // Universal read-only logical-payload control for basic fields & front cover:
     // - If untouched AND source frame is already P4-compatible UTF-8/binary -> upgrade output frame to
     //   `VerbatimReadOnly` preserving exact logical payload (incl. trailing NUL) & status flags!
     // - If edited, slash-split, OR incompatible with P4 UTF-8 (e.g. v2.3 UTF-16/Latin-1, TYER->TDRC) ->
@@ -2768,7 +2768,7 @@ pub fn analyze_and_plan(
         });
     }
 
-    // Universal T4 read-only logical-payload control for ALL extra items (TCON, TCOM, COMM, USLT,
+    // Universal read-only logical-payload control for ALL extra items (TCON, TCOM, COMM, USLT,
     // TSSE, TXXX, W*, WXXX, SYLT, TIPL, TMCL, non-front APIC, etc.)!
     for item in &mut extras {
         if !item.read_only
@@ -2838,7 +2838,7 @@ pub fn analyze_and_plan(
 
     // ========================================================================
     // 6. Check whether the file is already P0/P4 unchanged BEFORE evaluating
-    //    rebuild-only dependent frame constraints (T1: SEEK/ASPI/SIGN & flags!)
+    //    rebuild-only dependent frame constraints (SEEK/ASPI/SIGN & flags)
     // ========================================================================
     let has_user_edits = edits.has_any();
     let any_extra_excluded_by_user = extras
@@ -2860,7 +2860,7 @@ pub fn analyze_and_plan(
         && unsupported_reasons.is_empty()
         && !has_ambiguous_boundary;
 
-    // Now evaluate rebuild-only rules (T4):
+    // Now evaluate rebuild-only rules:
     // - SEEK / ASPI / SIGN cannot be blindly copied on rebuild!
     // - tag_alter_preservation == 1 on any included frame during rebuild!
     // - file_alter_preservation == 1 when bytes outside its containing ID3v2 block change!
@@ -2901,7 +2901,7 @@ pub fn analyze_and_plan(
             .unwrap_or(false);
 
         if is_already_compliant_unchanged {
-            // T1: untouched in unchanged P4 – NO decision required!
+            // Untouched in unchanged P4 – NO decision required!
             extras.push(ExtraItem {
                 id,
                 logical_key: format!("DEP:{}:{}", tid, origin.frame_index),
@@ -2982,7 +2982,7 @@ pub fn analyze_and_plan(
         }
     }
 
-    // Check status flag constraints (`tag_alter_preservation=1` and `file_alter_preservation=1`) on rebuild (T4!)
+    // Check status flag constraints (`tag_alter_preservation=1` and `file_alter_preservation=1`) on rebuild
     // Applies to BOTH basic fields / front cover AND additional metadata frames!
     // Explicit exclusion GENUINELY removes the frame from output_frames (never silently keeping it!).
     if !is_already_compliant_unchanged {
@@ -3193,7 +3193,7 @@ pub fn analyze_and_plan(
     }
 
     // Collect output frames from all included extras sorted by original (block_offset, frame_index)
-    // so relative order of opaque & custom frames (e.g. XABC, PRIV(z), PRIV(a)) is preserved (Finding 6!)
+    // so relative order of opaque & custom frames (e.g. XABC, PRIV(z), PRIV(a)) is preserved
     let mut emit_indices: Vec<usize> = extras
         .iter()
         .enumerate()
@@ -3771,7 +3771,7 @@ fn resolve_track_or_disc_field(
         return (None, None, false, FrameStatusFlags::default(), None);
     }
 
-    // Parse all source candidates; zero/empty means absent (T4), non-zero invalid OR multi-value is preserved as error!
+    // Parse all source candidates; zero/empty means absent, non-zero invalid OR multi-value is preserved as error!
     let mut parsed_cands: Vec<(&TextCandidate, TrackDiscNumber)> = Vec::new();
     for c in cands {
         let parts = c.resolve_strings(decisions);
@@ -3801,7 +3801,7 @@ fn resolve_track_or_disc_field(
         return (None, None, false, FrameStatusFlags::default(), None);
     }
 
-    // Collapse compatible refinements per T3 (03 == 3; 3 vs 3/12 -> 3/12!)
+    // Collapse compatible refinements (03 == 3; 3 vs 3/12 -> 3/12!)
     let mut distinct: Vec<(&TextCandidate, TrackDiscNumber)> = Vec::new();
     for (c, td) in parsed_cands {
         let mut merged = false;
@@ -3889,7 +3889,7 @@ fn resolve_track_or_disc_field(
     )
 }
 
-/// Shared T3 candidate conflict resolver.
+/// Shared candidate conflict resolver.
 /// - Single candidate => returns 0, no conflict.
 /// - Valid ID3v2 exists + differing ID3v1 => non-blocking conflict (ID3v2 chosen, ID3v1 accessible in details!).
 /// - Multiple differing ID3v2 candidates => blocking conflict unless resolved in `decisions.conflicts`!
@@ -4028,7 +4028,7 @@ fn candidate_conflict_fingerprint(candidates: &[(SourceOrigin, String, String)])
 }
 
 // ============================================================================
-// Additional Metadata Builders (T4, T6, T7)
+// Additional Metadata Builders
 // ============================================================================
 
 #[allow(clippy::too_many_arguments)]
@@ -4047,7 +4047,7 @@ fn build_genre_extra(
     let lkey = "TCON".to_string();
     let manual_edit = edits.extra_edits.get(&lkey);
 
-    // Collect parsed genre candidates (T4: genres parsed BEFORE comparison!)
+    // Collect parsed genre candidates (genres parsed BEFORE comparison!)
     let mut candidates = Vec::new();
     for (origin, version, parts, flags) in v2_cands {
         let source = TextCandidate {
@@ -4522,7 +4522,7 @@ fn build_replaygain_extra(
     extras: &mut Vec<ExtraItem>,
 ) {
     let lkey = format!("TXXX:{canon_key}");
-    // Preserve ALL values in every ReplayGain TXXX frame (never silently truncating to `.first()`, Task 03 §2.1!)
+    // Preserve ALL values in every ReplayGain TXXX frame (never silently truncating to `.first()`)
     struct RgCand {
         origin: SourceOrigin,
         resolved_vals: Vec<String>,
@@ -4565,7 +4565,7 @@ fn build_replaygain_extra(
     }
     cands.sort_by_key(|c| c.origin.priority_key());
 
-    // Deduplicate ONLY element-by-element identical value lists (T7: identical ID3v2 + APEv2 merged without conflict,
+    // Deduplicate ONLY element-by-element identical value lists (identical ID3v2 + APEv2 merged without conflict,
     // while multi-value `["-6.00 dB", "-8.00 dB"]` is NEVER merged with `["-6.00 dB"]`!)
     let mut distinct: Vec<RgCand> = Vec::new();
     for item in cands {
@@ -5030,7 +5030,7 @@ fn build_url_extra(
     extras: &mut Vec<ExtraItem>,
 ) {
     let display_name = friendly_frame_name(frame_id);
-    // Note: WOAR/WCOM allow multiple URLs in ID3v2.4; deduplicate identical URIs (exact byte/string match, NO Unicode NFC per T3!).
+    // Note: WOAR/WCOM allow multiple URLs in ID3v2.4; deduplicate identical URIs (exact byte/string match, NO Unicode NFC).
     let allows_multiple = matches!(frame_id, "WOAR" | "WCOM");
     let mut distinct: Vec<&(SourceOrigin, String, FrameStatusFlags)> = Vec::new();
     for item in group {
@@ -6223,9 +6223,8 @@ fn build_keyed_opaque_extra(
         return;
     }
 
-    // Note: PRIV allows multiple frames with same owner if data differs per ID3v2.4 spec?
-    // Wait: T6 says "UFID/PRIV – по владельцу, POPM – по адресу. Две разные записи с одинаковым
-    // ключом, если формат не допускает их совместно, образуют конфликт; идентичные объединяются".
+    // UFID and PRIV are keyed by owner, POPM by email. Two different records with the same key
+    // conflict unless the format allows both; identical records merge.
     // In ID3v2.4: UFID, POPM, GEOB require unique owner/email/description; PRIV technically allows
     // multiple with different contents, whereas UFID/POPM/GEOB do NOT!
     if frame_id == "PRIV" {
@@ -6333,7 +6332,7 @@ fn build_keyed_opaque_extra(
 }
 
 // ============================================================================
-// Picture Resolution & T6 Constraints
+// Picture Resolution & Constraints
 // ============================================================================
 
 #[allow(clippy::too_many_arguments)]
@@ -6365,13 +6364,13 @@ fn resolve_pictures(
         }
     }
 
-    // Add other pictures to `extras` (managed ONLY in Additional Metadata per T6!)
+    // Add other pictures to `extras` (managed ONLY in Additional Metadata)
     for (idx, p) in distinct_others.iter().enumerate() {
         let sha = p.data.sha256();
         let desc_nfc = decoded_description(&p.origin, &p.description, decisions);
         let desc_hash = sha256_hex(desc_nfc.as_bytes());
         // Include NFC description hash in key & fingerprint so identical images with distinct descriptions
-        // (e.g. "A" and "B") toggle independently (Finding 11!)
+        // (e.g. "A" and "B") toggle independently
         let base_key = picture_key(p.picture_type, &p.mime_type, &sha, &desc_nfc);
         let multiple = distinct_others.iter().filter(|other| {
             other.picture_type == p.picture_type && other.mime_type == p.mime_type
@@ -6468,7 +6467,7 @@ fn resolve_pictures(
         });
     }
 
-    // 2. Resolve front cover (type 3, managed ONLY in main form per T6!)
+    // 2. Resolve front cover (type 3, managed ONLY in main form)
     let mut front_win_pos: Option<(u64, usize)> = None;
     let front_cover = match front_edit {
         FieldEdit::Clear => None,

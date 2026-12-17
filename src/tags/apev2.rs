@@ -1,5 +1,5 @@
 //! APEv2 detection, strict boundary verification, ReplayGain extraction,
-//! remainder tracking, and raw inspection per T2 & T7.
+//! remainder tracking, and raw inspection.
 
 use crate::encoding::sha256_hex;
 use serde::{Deserialize, Serialize};
@@ -49,7 +49,7 @@ pub struct ApeV2Block {
     pub replaygain_items: Vec<ApeReplayGainItem>,
     pub other_items: Vec<ApeItemSummary>,
     /// True if item payload could not be cleanly parsed despite valid outer APEv2 header/footer bounds.
-    /// Per T7: unparseable APEv2 with valid bounds is shown whole and NEVER marked as "all useful data transferred".
+    /// Unparseable APEv2 with valid bounds is shown whole and NEVER marked as "all useful data transferred".
     pub items_parse_error: Option<String>,
     /// True if APEv2 has ONLY ReplayGain items + structural header/footer and zero parse errors.
     pub only_replaygain_and_structural: bool,

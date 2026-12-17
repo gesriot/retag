@@ -1,4 +1,4 @@
-//! Lyrics3v1 and Lyrics3v2 detection and strict boundary validation per T2 & T7.
+//! Lyrics3v1 and Lyrics3v2 detection and strict boundary validation.
 
 use crate::encoding::Sha256Hasher;
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,7 @@ pub fn detect_trailing_lyrics3<R: Read + Seek>(
     }
 
     if &tail == LYRICS_V1_END {
-        // Lyrics3v1: search backwards within max spec window (5120 bytes) for LYRICSBEGIN
+        // Lyrics3v1: search backwards within the maximum Lyrics3v1 window (5120 bytes) for LYRICSBEGIN
         let window = (end_offset - min_offset).min(LYRICS_V1_MAX_TOTAL) as usize;
         let scan_start = end_offset - window as u64;
         reader.seek(SeekFrom::Start(scan_start))?;

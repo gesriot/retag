@@ -1,4 +1,4 @@
-//! macOS filesystem operations complying with T8:
+//! macOS filesystem operations:
 //! - Non-materializing access (`IOPOL_MATERIALIZE_DATALESS_FILES_OFF`) with prior policy restoration
 //! - `SF_DATALESS`, symlink, and `nlink > 1` checks prior to any content read or write
 //! - `EDEADLK` handling without retrying with materialization
@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Physical identity of a file on disk: device ID + inode number (T8 & add deduplication).
+/// Physical identity of a file on disk: device ID + inode number (used for deduplication).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileIdentity {
@@ -51,7 +51,7 @@ pub struct FileStat {
     pub is_dataless: bool,
 }
 
-/// Reason a file cannot be opened/processed under T8 filesystem restrictions.
+/// Reason a file cannot be opened/processed under filesystem restrictions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FsRestriction {
@@ -102,7 +102,7 @@ pub fn next_op_seq() -> u64 {
     OP_SEQ.fetch_add(1, Ordering::AcqRel)
 }
 
-/// Control snapshot verifying exact content and identity of a file (T8).
+/// Control snapshot verifying exact content and identity of a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileSnapshot {
@@ -287,7 +287,7 @@ fn lstat_raw(path: &Path) -> Result<FileStat, FsRestriction> {
     })
 }
 
-/// Validate a path against all T8 pre-read/pre-write restrictions (symlink, dataless, nlink > 1, regular file).
+/// Validate a path against all pre-read/pre-write restrictions (symlink, dataless, nlink > 1, regular file).
 /// Also checks parent directories on the path for `SF_DATALESS` before opening.
 pub fn check_file_allowed(path: &Path) -> Result<FileStat, FsRestriction> {
     let _guard = DatalessGuard::enter().map_err(|e| {
@@ -591,7 +591,7 @@ pub fn has_mp3_extension(path: &Path) -> bool {
 }
 
 /// Scan a directory for `.mp3` files under `DatalessGuard`.
-/// - `include_subfolders`: false by default per spec.
+/// - `include_subfolders`: false by default.
 /// - Never follows symlink directories.
 /// - Never materializes dataless directories; records them in `skipped`.
 pub fn scan_folder_for_mp3(root: &Path, include_subfolders: bool) -> FolderScanResult {
@@ -765,7 +765,7 @@ fn scan_dir_inner(
 
 /// Stream-hash the full file AND its verified preserved region under continuous `DatalessGuard`,
 /// re-scanning tag boundaries and tag/edge fingerprints on the SAME open descriptor so an external
-/// modification between Phase-1 indexing and Phase-2 snapshot (Findings 1 & 2) can NEVER pair old
+/// modification between Phase-1 indexing and Phase-2 snapshot can NEVER pair old
 /// tag boundaries with new bytes! Verifies both `fstat` and `lstat` before and after reading.
 pub fn compute_file_snapshot(
     path: &Path,
@@ -919,7 +919,7 @@ fn hash_open_file(file: &mut File) -> Result<(u64, String), FsRestriction> {
 }
 
 // ============================================================================
-// macOS filesystem metadata capture & restore (T8)
+// macOS filesystem metadata capture & restore
 // ============================================================================
 
 #[cfg(target_os = "macos")]
@@ -1093,8 +1093,7 @@ fn acl_ptr_to_text(acl_ptr: *mut libc::c_void) -> Option<String> {
 }
 
 /// Returns true for macOS storage/compression/cloud-provider/SIP system attributes that MUST NOT
-/// be blindly copied (per T8: "Служебные атрибуты физического хранения, сжатия и облачного
-/// провайдера формируются средствами файловой системы/провайдера; копировать их вслепую нельзя").
+/// be blindly copied: the file system or the cloud provider creates them itself.
 fn is_system_storage_or_cloud_xattr(name: &str) -> bool {
     name == "com.apple.decmpfs"
         || name == "com.apple.dataless"
@@ -1386,7 +1385,7 @@ fn apply_metadata_to_temp(
 }
 
 /// Verify after `replaceItemAtURL` (while the original backup still exists!) that all mandatory
-/// T8 filesystem attributes (mode, owner/group, crtime, all copied xattrs including FinderInfo,
+/// filesystem attributes (mode, owner/group, crtime, all copied xattrs including FinderInfo,
 /// ResourceFork, Finder tags, Spotlight comments, quarantine, and extended ACL) survived intact!
 fn verify_live_metadata_matches(
     live_path: &Path,
@@ -1540,7 +1539,7 @@ fn create_same_volume_temp(target: &Path) -> io::Result<(PathBuf, File)> {
 /// returning BOTH the fresh `FileSnapshot` AND the fresh `ScannedFile` re-read from the live
 /// replaced file (so callers never pair a new snapshot with an old scan!).
 ///
-/// Guarantees per T8:
+/// Guarantees:
 /// 1. Temp file is created on the same volume, synced, and verified from disk (tag bytes, P0/P4,
 ///    opaque headers/order, and preserved region SHA-256) BEFORE touching the original.
 /// 2. Under `NSFileCoordinator` + `DatalessGuard`, source is re-verified (no symlink, `nlink == 1`,
@@ -1690,7 +1689,7 @@ where
         }
     }
 
-    // Domain verification (parses written ID3v2.4, checks exact tag bytes, P0/P4, opaque payloads & headers/order per T4)
+    // Domain verification (parses written ID3v2.4, checks exact tag bytes, P0/P4, opaque payloads & headers/order)
     verify_temp(
         &temp_path,
         new_tag_bytes,
@@ -1939,7 +1938,7 @@ where
         };
         let live_stat = src_guarded.stat;
 
-        // 2. Re-verify exact source content SHA-256 (not just size/mtime per T8!)
+        // 2. Re-verify exact source content SHA-256 (not just size/mtime)
         match hash_open_file(&mut src_guarded.file) {
             Ok((sz, sha)) => {
                 if sz != snapshot.size || sha != snapshot.full_sha256 {
@@ -1960,7 +1959,7 @@ where
         drop(src_guarded);
 
         // 3. Capture LIVE source attributes (if Finder tags changed externally while MP3 bytes
-        // stayed the same, preserve the LIVE Finder tags per T8!)
+        // stayed the same, preserve the LIVE Finder tags)
         let meta = match capture_live_metadata(&coordinated_path, &live_stat) {
             Ok(m) => m,
             Err(e) => {

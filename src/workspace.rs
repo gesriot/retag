@@ -1,6 +1,6 @@
 //! Workspace state manager: up to 1,000 MP3 files, deduplication by `(dev, ino)`,
 //! atomic add-batch limit enforcement, stable numeric sorting, manual reordering,
-//! batch editing, autonumbering (T5), unified save plan (T10), saving, reload modes,
+//! batch editing, autonumbering, unified save plan, saving, reload modes,
 //! and the "Все данные файла" disk inspector.
 
 use crate::analyzer::{
@@ -158,7 +158,7 @@ pub struct SavePlan {
     pub full_clear_ids: Vec<u64>,      // Subset of M turning meaningful source data into P0
     pub not_ready_reasons: Vec<(u64, String, String)>, // (id, file_name, reason)
     /// Frozen per-file version/snapshot anchors captured when the plan was constructed so stale
-    /// plans can NEVER execute mutated drafts or unexpected full clears (Task 02 §1.3)!
+    /// plans can NEVER execute mutated drafts or unexpected full clears.
     #[serde(skip)]
     pub targets: HashMap<u64, FrozenTarget>,
 }
@@ -509,7 +509,7 @@ pub fn expand_input_paths(
                 }
             }
             Ok(st) if st.is_symlink => {
-                // Never follow symlink dirs; if .mp3 file symlink, pass as explicit so T8 records reason!
+                // Never follow symlink dirs; if .mp3 file symlink, pass as explicit so its restriction reason is recorded.
                 if has_mp3_extension(p) {
                     candidates.push((p.clone(), true));
                 } else {
@@ -719,7 +719,7 @@ impl Workspace {
         self.add_candidate_pairs(&pairs, Vec::new())
     }
 
-    /// Add a folder with `include_subfolders` (default false per spec).
+    /// Add a folder with `include_subfolders` (default false).
     /// Never follows symlink dirs and never materializes dataless dirs!
     pub fn add_folder(&mut self, folder: &Path, include_subfolders: bool) -> AddReport {
         let scan = scan_folder_for_mp3_cancellable(folder, include_subfolders, None);
@@ -872,7 +872,7 @@ impl Workspace {
     }
 
     /// Compute and attach the full SHA-256 snapshot for an entry (called on background workers or on demand),
-    /// verifying full consistency with the Phase-1 indexed tags & boundaries (Findings 1 & 2)!
+    /// verifying full consistency with the Phase-1 indexed tags & boundaries.
     pub fn build_snapshot_for_entry(
         &mut self,
         id: u64,
@@ -934,7 +934,7 @@ impl Workspace {
                 if validate_snapshot_against_entry(e, &snap) {
                     e.snapshot = Some(snap);
                 } else {
-                    // External modification between Phase-1 index and Phase-2 snapshot (Findings 1 & 2)!
+                    // External modification between Phase-1 index and Phase-2 snapshot.
                     // Keep draft intact, refuse to bind mismatched snapshot, mark ExternallyModified!
                     e.snapshot = None;
                     e.externally_modified = true;
@@ -1066,7 +1066,7 @@ impl Workspace {
     }
 
     // ========================================================================
-    // Editing & Autonumbering (T5)
+    // Editing & Autonumbering
     // ========================================================================
 
     pub fn is_saving(&self, id: u64) -> bool {
@@ -1312,7 +1312,7 @@ impl Workspace {
     }
 
     /// Explicitly revert a draft edit on a basic field or front cover (e.g. "Оставить исходное значение"
-    /// for a read-only frame per T4, preserving the valid original read-only frame intact!).
+    /// for a read-only frame, preserving the valid original read-only frame intact!).
     pub fn revert_basic_field_edit(&mut self, id: u64, fid: &str) {
         self.change_draft(id, |entry, effects| {
             Self::clear_basic_edit(&mut entry.edits, fid);
@@ -1582,7 +1582,7 @@ impl Workspace {
         }
     }
 
-    /// Accept proposed T3 priority (index 0) for blocking ID3v2 / ReplayGain / FrontCover conflicts
+    /// Accept the proposed source priority (index 0) for blocking ID3v2 / ReplayGain / FrontCover conflicts
     /// in the explicitly shown `file_ids`. Does NOT delete unsupported frames or resolve format errors!
     pub fn accept_proposed_priority_for_conflicts(&mut self, file_ids: &[u64]) -> usize {
         let mut count = 0usize;
@@ -1715,7 +1715,7 @@ impl Workspace {
 
     /// Toggle transfer checkbox for an extra item (or explicitly exclude an unsupported/alt item).
     /// Returning a transferable item back to its default (`include == true`) clears the decision entry
-    /// so `has_unsaved_changes()` stays clean (Finding 9!).
+    /// so `has_unsaved_changes()` stays clean.
     pub fn set_extra_included(&mut self, file_id: u64, extra_id: &str, include: bool) {
         let meta = self.entry(file_id).and_then(|e| {
             if matches!(e.last_op, LastOperation::Saving) {
@@ -1900,7 +1900,7 @@ impl Workspace {
                     e.edited_extra_existed_in_source
                         .insert(logical_key.to_string(), exists_now);
                 } else {
-                    // Record whether this key originally existed on disk when first edited (Task 02 §1.2!)
+                    // Record whether this key originally existed on disk when first edited
                     let exists_orig = e.original_extra_keys.contains(logical_key);
                     e.edited_extra_existed_in_source
                         .entry(logical_key.to_string())
@@ -1919,7 +1919,7 @@ impl Workspace {
     }
 
     // ========================================================================
-    // Unified Save Plan (T10) & Saving
+    // Unified Save Plan & Saving
     // ========================================================================
 
     /// Build the unified save plan for `selected_ids` (used in BOTH normal mode and summary!).
@@ -2080,7 +2080,7 @@ impl Workspace {
     /// - Any change in `full_clear_ids` (either new P0 OR shrunk confirmed P0!) -> Err (reconfirm!)
     /// - Snapshot hashes present when frozen MUST still match
     /// - Non-P0 files that failed snapshot verification (external mod/restriction) drop out of `ready_to_write_ids`
-    ///   cleanly per T8 so remaining valid files still save per T10!
+    ///   cleanly so remaining valid files still save.
     pub fn revalidate_plan_after_snapshots(
         &self,
         frozen: &FrozenSavePlan,
@@ -2335,7 +2335,7 @@ impl Workspace {
                 let msg = other.to_string();
                 if let Some(e) = self.entry_mut(exec.id) {
                     if e.content_generation == exec.content_generation {
-                        // T10: WriteError does NOT turn into InputError and preserves edits!
+                        // WriteError does NOT turn into InputError and preserves edits.
                         e.last_op = LastOperation::WriteError(msg.clone());
                     }
                 }
@@ -2394,7 +2394,7 @@ impl Workspace {
     }
 
     /// Record every file in `selected_ids` not yet accounted for as skipped due to user cancellation,
-    /// preserving all drafts and accounting for every file in the group EXACTLY ONCE (Task 02 §1.3)!
+    /// preserving all drafts and accounting for every file in the group EXACTLY ONCE.
     pub fn record_cancelled_unprocessed(
         &mut self,
         selected_ids: &[u64],
@@ -2413,7 +2413,7 @@ impl Workspace {
         }
     }
 
-    /// Save a single ready entry to disk safely per T8 using the unified save pipeline.
+    /// Save a single ready entry to disk safely using the unified save pipeline.
     pub fn save_one(&mut self, id: u64) -> SaveOneOutcome {
         let job = match self.prepare_save_job(id, None) {
             Ok(j) => j,
@@ -2425,7 +2425,7 @@ impl Workspace {
 
     /// Execute saving for all ready files in a SavePlan (synchronous helper for tests & batch runs)
     /// using the EXACT SAME frozen validation, snapshot preparation, off-mutex execution, and
-    /// exact per-file cancellation accounting as the GUI (Task 02 §1.3)!
+    /// exact per-file cancellation accounting as the GUI.
     pub fn execute_save_plan(
         &mut self,
         plan: &SavePlan,
@@ -2519,7 +2519,7 @@ impl Workspace {
     }
 
     // ========================================================================
-    // External Modification Reload Modes (T8 & Spec)
+    // External Modification Reload Modes
     // ========================================================================
 
     /// "Перечитать и отбросить мои правки" – also used to re-read after a dataless stub was downloaded!
@@ -2761,7 +2761,7 @@ impl Workspace {
                         fresh_count == 0 || fresh_count > 1
                     } else {
                         // Brand-new manual entry (e.g. COMM:und: alongside existing COMM:eng:):
-                        // independent languages/descriptions per T6 NEVER collide; only an actual
+                        // independent languages/descriptions NEVER collide; only an actual
                         // external appearance of THAT EXACT FULL KEY (`fresh_count > 0`) collides!
                         fresh_count > 0
                     };
@@ -2890,7 +2890,7 @@ impl Workspace {
     }
 
     /// Inspect ACTUAL ON-DISK contents for the "Все данные файла" window.
-    /// NEVER substitutes unsaved drafts! Enforces T8 `DatalessGuard` before any read!
+    /// NEVER substitutes unsaved drafts! Enforces `DatalessGuard` before any read!
     pub fn inspect_file_from_disk(&self, file_id: u64) -> Result<FileDiskInspection, String> {
         let e = self.entry(file_id).ok_or_else(|| "Файл не найден".to_string())?;
         Self::inspect_path_from_disk_for_id(Some(file_id), &e.path, &e.file_name, e.file_size)
@@ -3017,7 +3017,7 @@ impl Workspace {
                     sylt_paginated = true;
                 }
 
-                // Use exact on-disk payload boundaries AFTER header AND AFTER valid v2.4 4-byte DLI (Task 02 §2)!
+                // Use exact on-disk payload boundaries AFTER header AND AFTER valid v2.4 4-byte DLI.
                 let fallback_po = f
                     .payload_data_offset
                     .unwrap_or_else(|| f.raw_frame_offset.saturating_add(header_len));
@@ -3407,7 +3407,7 @@ impl Workspace {
 
     /// Load a single paginated window of bytes (for responsive UI display of multi-megabyte records
     /// all the way up to the exact last byte!), explicitly distinguishing on-disk raw bytes from
-    /// de-unsynchronized logical payload (Finding 15!).
+    /// de-unsynchronized logical payload.
     pub fn load_raw_page_from_path(
         path: &Path,
         mode: RawInspectMode,
@@ -3620,7 +3620,7 @@ fn encoding_byte_label(b: u8) -> &'static str {
 }
 
 /// Count RAW pre-merge editable extra logical keys directly from `ScannedFile` BEFORE conflict merging!
-/// Covers `TCON`, `TCOM`, `COMM:{lang}:{desc}`, and `USLT:{lang}:{desc}` (Task 02 §1.2).
+/// Covers `TCON`, `TCOM`, `COMM:{lang}:{desc}`, and `USLT:{lang}:{desc}`.
 fn extra_key_proven_absent(scanned: &ScannedFile, key: &str) -> bool {
     let (kind, language) = if matches!(key, "TCOM" | "TCON") {
         (key, None)
@@ -4059,7 +4059,7 @@ fn format_hex_dump_at_offset(bytes: &[u8], start_offset: u64) -> String {
     out
 }
 
-/// Detect JPEG or PNG by magic bytes (spec: "Ввод поддерживает JPEG и PNG").
+/// Detect JPEG or PNG by magic bytes (the only supported cover formats).
 pub fn detect_allowed_image_mime(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
         Ok("image/jpeg")
