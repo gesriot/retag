@@ -34,8 +34,12 @@
 //! 18. Task 08 ID3v1 field damage, confirmed tail layouts, selective encoding, and guarded removal after reload.
 //! 19. Task 09 source-bound exclusions, stale review actions, guarded edits, and partial saves.
 
+#[path = "../../tests/common/form.rs"]
+mod form_driver;
+use form_driver::{FormField, FormTestExt};
+
 use retag::encoding::sha256_hex;
-use retag::model::FieldEdit;
+use retag::model::{FieldEdit, LastOperation};
 use retag::tags::id3v2::{ParsedFrameContent, encode_synchsafe};
 use retag::tags::scan_mp3_file;
 use retag::workspace::{Workspace, read_new_picture};
@@ -1013,6 +1017,28 @@ fn make_audit14_cases(root: &Path) -> Audit14Cases {
     Audit14Cases { files, red, blue, green, replacement, invalid }
 }
 
+fn audit28_frames(index: usize, covers: &Audit14Cases, saved: bool) -> Vec<(String, [u8; 2], Vec<u8>)> {
+    let text = |id: &str, value: &str| (id.into(), [0, 0], text_utf8(value));
+    let picture = |kind, description: &str, bytes: &[u8]| {
+        let payload = [b"\x03image/png\0".as_slice(), &[kind], description.as_bytes(), b"\0", bytes].concat();
+        ("APIC".into(), [0, 0], payload)
+    };
+    let mut frames = vec![
+        text("TIT2", ["Leap date", "First cover", "Second cover"][index]),
+        text("TALB", "Keep"),
+        text("TPE1", "First\0Second"),
+    ];
+    if index == 0 {
+        frames.push(text("TDRC", if saved { "2021" } else { "2020-02-29T12:34" }));
+    } else {
+        if !saved {
+            frames.push(picture(3, "Front", &covers.red));
+        }
+        frames.push(picture(4, "Back", &covers.blue));
+    }
+    frames
+}
+
 fn audit14_cover_loaded(state: &AppState, ids: &[u64], path: &Path) -> UserEvent {
     let ws = state.ws.lock().unwrap();
     let targets = ids.iter().map(|&id| {
@@ -1514,6 +1540,8 @@ enum Phase {
     Audit26,
     Audit27Load,
     Audit27,
+    Audit28Load,
+    Audit28,
     Done,
 }
 
@@ -2435,7 +2463,7 @@ fn main() {
                                     .into(),
                             );
                             if replay_form_audits {
-                                eprintln!("[e2e] Focused replay of Audit24, Audit26 and Audit27");
+                                eprintln!("[e2e] Focused replay of Audit24 and Audit26–28");
                                 for script in [
                                     AUDIT09_REVIEW,
                                     include_str!("support/audit17.js"),
@@ -3488,12 +3516,10 @@ fn main() {
                             // Now test 95 clean ready + 5 input errors (`13/12` & `202я`)!
                             {
                                 let mut ws = state.ws.lock().unwrap();
-                                let mut req = retag::workspace::BatchEditRequest::default();
-                                req.album = retag::workspace::BatchFieldAction::Replace("T9 InputErr Mix".into());
-                                ws.apply_batch_edit(&ctx.t9_clean_ids, &req);
-                                ws.edit_single_field(ctx.t9_clean_ids[95], |e| e.track = FieldEdit::Set("13/12".into()));
+                                ws.replace_batch_field(&ctx.t9_clean_ids, FormField::Album, "T9 InputErr Mix");
+                                ws.type_field(ctx.t9_clean_ids[95], FormField::Track, "13/12");
                                 for &bid in &ctx.t9_clean_ids[96..100] {
-                                    ws.edit_single_field(bid, |e| e.year = FieldEdit::Set("202я".into()));
+                                    ws.type_field(bid, FormField::Year, "202я");
                                 }
                             }
                             let c100_j = serde_json::to_string(&ctx.t9_clean_ids).unwrap();
@@ -3523,10 +3549,8 @@ fn main() {
                             let id_p0 = ctx.t9_clean_ids[0];
                             {
                                 let mut ws = state.ws.lock().unwrap();
-                                ws.edit_single_field(id_p0, |e| {
-                                    e.title = FieldEdit::Clear;
-                                    e.album = FieldEdit::Clear;
-                                });
+                                ws.type_field(id_p0, FormField::Title, "");
+                                ws.type_field(id_p0, FormField::Album, "");
                             }
                             eval(format!(
                                 r#"(() => {{
@@ -3767,10 +3791,8 @@ fn main() {
                             let f0 = ctx.focus4_ids[0];
                             {
                                 let mut ws = state.ws.lock().unwrap();
-                                ws.edit_single_field(f0, |e| {
-                                    e.title = FieldEdit::Clear;
-                                    e.album = FieldEdit::Clear;
-                                });
+                                ws.type_field(f0, FormField::Title, "");
+                                ws.type_field(f0, FormField::Album, "");
                             }
                             eval(format!(
                                 r#"(() => {{
@@ -7170,8 +7192,50 @@ fn main() {
                                 verify_audit06_frame(&case.path, key, [0, 0], &text_utf8("  Café  "));
                             }
                             assert!(state.ws.lock().unwrap().unsaved_ids_in(None).is_empty());
-                            let _ = fs::remove_dir_all(&ctx.temp_root);
                             eprintln!("[audit27] 3 checks passed; 2 copies unchanged, 2 list edits saved and reread");
+                            state.ws.lock().unwrap().remove_entries(&ctx.audit21_ids);
+                            let dir = ctx.temp_root.join("audit28");
+                            fs::create_dir(&dir).unwrap();
+                            ctx.audit21_cases = (0..3).map(|index| {
+                                let frames: Vec<_> = audit28_frames(index, &ctx.audit14, false).into_iter()
+                                    .map(|(key, flags, payload)| make_v24_frame(&key, flags, &payload))
+                                    .collect();
+                                let bytes = [make_v24_tag(&frames), sample_mp3_audio()].concat();
+                                StructureCase::write(dir.join(format!("Audit28-{index}.mp3")), bytes)
+                            }).collect();
+                            let paths = ctx.audit21_cases.iter().map(|case| case.path.clone()).collect();
+                            let _ = proxy.send_event(UserEvent::NativeDrop { paths, position: None });
+                            ctx.enter(Phase::Audit28Load);
+                        }
+                    }
+                    Phase::Audit28Load => {
+                        let ws = state.ws.lock().unwrap();
+                        if ws.entries.len() == ctx.audit21_cases.len() && ws.entries.iter().all(|e| e.snapshot.is_some()) {
+                            ctx.audit21_ids = ctx.audit21_cases.iter().map(|case| ws.entries.iter()
+                                .find(|e| e.path == case.path).expect("Audit28 fixture was imported").id).collect();
+                            eval(include_str!("support/audit28.js").into());
+                            eval(format!("void audit28({:?})", ctx.audit21_ids));
+                            ctx.enter(Phase::Audit28);
+                        }
+                    }
+                    Phase::Audit28 => {
+                        if let Some(report) = ctx.take_report("audit28") {
+                            assert_eq!(report["saved"], 3);
+                            let ws = state.ws.lock().unwrap();
+                            assert!(ws.unsaved_ids_in(None).is_empty());
+                            for (index, case) in ctx.audit21_cases.iter().enumerate() {
+                                let mut expected = audit28_frames(index, &ctx.audit14, true);
+                                let mut actual = read_raw_v24_frames(&case.path);
+                                expected.sort();
+                                actual.sort();
+                                assert_eq!(actual, expected, "{}", case.path.display());
+                                assert!(fs::read(&case.path).unwrap().ends_with(&sample_mp3_audio()));
+                                let entry = ws.entry(ctx.audit21_ids[index]).unwrap();
+                                assert!(matches!(entry.last_op, LastOperation::Saved));
+                            }
+                            drop(ws);
+                            eprintln!("[audit28] saved and reread all three copies; year reduced, front covers removed, all other frames and audio preserved");
+                            let _ = fs::remove_dir_all(&ctx.temp_root);
                             ctx.enter(Phase::Done);
                             eprintln!("[e2e] AUTONOMOUS REAL WKWEBVIEW RUN PASSED");
                             *control_flow = ControlFlow::Exit;

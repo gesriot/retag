@@ -1,5 +1,6 @@
 //! Аудит 10. Составные даты v2.3, равные копии и разделение выбранной строки.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
@@ -306,7 +307,7 @@ fn regular_selected_date_preserves_month_and_day() {
     let d = TempTestDir::new("a10-ok");
     let (p, mut w, n) = write_and_add_one(&d, "ok.mp3", &input(&two_days(0)));
     choose(&mut w, n, "TDRC", 1);
-    w.edit_single_field(n, |e| e.year = FieldEdit::Set("2023".into()));
+    w.type_field(n, FormField::Year, "2023");
     save_and_verify_ok(&mut w, n);
     let b = fs::read(p).unwrap();
     let x = frame("TDRC", "2023-03-02");
@@ -340,19 +341,16 @@ fn date_review_describes_all_restricted_parts_and_survives_album_edit() {
     assert!(!row.source_label.contains("file-alter"));
     let (reason, token) = issue(&w, id);
     assert!(w.set_reviewed_extra_included(id, &reason, &token, false));
-    w.edit_single_field(id, |edits| edits.album = FieldEdit::Set("Edited".into()));
+    w.type_field(id, FormField::Album, "Edited");
     assert_eq!(issue(&w, id).1, token);
-    w.edit_single_field(id, |edits| edits.year = FieldEdit::Set("2021".into()));
+    w.type_field(id, FormField::Year, "2021");
     let (_, changed) = issue(&w, id);
     assert_ne!(changed, token);
     assert!(!w.set_reviewed_extra_included(id, &reason, &token, false));
-    w.edit_single_field(id, |edits| edits.year_keep_only = true);
+    w.keep_year_only(id);
     let (_, year_only) = issue(&w, id);
     assert_ne!(year_only, changed);
-    w.edit_single_field(id, |edits| {
-        edits.year = FieldEdit::Clear;
-        edits.year_keep_only = false;
-    });
+    w.type_field(id, FormField::Year, "");
     let (_, clear) = issue(&w, id);
     assert_ne!(clear, year_only);
     assert_eq!(fs::read(&path).unwrap(), src);
@@ -517,9 +515,8 @@ fn reviewed_slash_split_follows_the_shown_source_in_both_directions() {
         );
         assert_eq!(fs::read(&path).unwrap(), src);
         if key == "TPE1" {
-            w.edit_single_field(id, |edits| {
-                edits.artists = FieldEdit::Set(vec!["AC/DC".into()])
-            });
+            let other = w.add_files(&[d.write_file("other.mp3", &src)]).added_ids[0];
+            w.replace_batch_artists(&[id, other], &["AC/DC"]);
         } else {
             w.edit_extra_item(
                 id,

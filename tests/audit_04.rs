@@ -1,5 +1,6 @@
 //! Отдельный набор для четвёртой проверки Retag. Только синтетические MP3.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::fs_macos::ReplaceError;
 use retag::model::{ExtraEditValue, FieldEdit, ReadinessKind};
@@ -17,7 +18,7 @@ fn text(id: &str, v: &str) -> Vec<u8> {
     make_v24_frame(id, [0, 0], &text_payload_utf8(v))
 }
 fn album(w: &mut Workspace, id: u64) {
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Album".into()));
+    w.type_field(id, FormField::Album, "Album");
 }
 fn has(b: &[u8], f: &[u8]) -> bool {
     b.windows(f.len()).any(|v| v == f)
@@ -146,7 +147,7 @@ fn accounting_protects_source_genre() {
 #[test]
 fn accounting_protects_manually_entered_track() {
     unexpected_omission(song(&[text("TIT2", "Name")]), "TRCK", |w, id| {
-        w.edit_single_field(id, |e| e.track = FieldEdit::Set("03/12".into()));
+        w.type_field(id, FormField::Track, "03/12");
     });
 }
 #[test]
@@ -453,7 +454,7 @@ fn list_positions_are_compared_and_survive_a_second_write() {
     );
     w.resolve_conflict(id, "conflict:TPE1", 0);
     w.resolve_conflict(id, "conflict:TALB", 0);
-    w.edit_single_field(id, |e| e.title = FieldEdit::Set("First title".into()));
+    w.type_field(id, FormField::Title, "First title");
     let plan = w.build_save_plan(&[id], &Default::default());
     assert_eq!(w.execute_save_plan(&plan, None).saved.len(), 1);
     let result = fs::read(&p).unwrap();
@@ -464,9 +465,7 @@ fn list_positions_are_compared_and_survive_a_second_write() {
     reopened
         .build_snapshot_for_entry(reopened_id, None)
         .unwrap();
-    reopened.edit_single_field(reopened_id, |e| {
-        e.title = FieldEdit::Set("Second title".into())
-    });
+    reopened.type_field(reopened_id, FormField::Title, "Second title");
     let plan = reopened.build_save_plan(&[reopened_id], &Default::default());
     assert_eq!(reopened.execute_save_plan(&plan, None).saved.len(), 1);
     let result = fs::read(&p).unwrap();

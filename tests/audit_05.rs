@@ -1,9 +1,10 @@
 //! Проверка 05. Новые файлы создаются только во временном каталоге.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     encoding::LegacyEncoding,
-    model::{FieldEdit, ReadinessKind},
+    model::ReadinessKind,
     workspace::Workspace,
 };
 use std::fs;
@@ -24,7 +25,7 @@ fn has(b: &[u8], f: &[u8]) -> bool {
     b.windows(f.len()).any(|p| p == f)
 }
 fn album(w: &mut Workspace, id: u64) {
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Album".into()));
+    w.type_field(id, FormField::Album, "Album");
 }
 fn titled(id: &str, legacy: bool, data: &str) -> Vec<u8> {
     let mut p = vec![if legacy { 0 } else { 3 }];
@@ -186,7 +187,7 @@ fn change_year(t: &[u8]) {
     let orig = song(frame("TDRC", t));
     let (p, mut w, n) = write_and_add_one(&dir, "date.mp3", &orig);
     let t = fs::metadata(&p).unwrap().modified().unwrap();
-    w.edit_single_field(n, |e| e.year = FieldEdit::Set("2024".into()));
+    w.type_field(n, FormField::Year, "2024");
     let status = w.entry(n).unwrap().readiness();
     let plan = w.build_save_plan(&[n], &Default::default());
     let rep = w.execute_save_plan(&plan, None);
@@ -481,21 +482,15 @@ fn decoded_description_compares_nfc_but_keeps_text_and_language() {
 
 #[test]
 fn explicit_date_choice_preserves_month_and_day_after_batch_year_edit() {
-    use retag::workspace::{BatchEditRequest, BatchFieldAction};
     let dir = TempTestDir::new("audit05-date-repair");
     for (name, damage) in [("bad", b"bad".as_slice()), ("unicode", b"\xff")] {
         let date = [b"\x032020-04-17\0".as_slice(), damage].concat();
         let old = song(frame("TDRC", &date));
         let (path, mut ws, id) = write_and_add_one(&dir, &format!("{name}.mp3"), &old);
-        ws.apply_batch_edit(
-            &[id],
-            &BatchEditRequest {
-                year: BatchFieldAction::Replace("2024".into()),
-                ..Default::default()
-            },
-        );
+        let other = ws.add_files(&[dir.write_file(&format!("{name}-other.mp3"), &old)]).added_ids[0];
+        ws.replace_batch_field(&[id, other], FormField::Year, "2024");
         assert_eq!(ws.accept_proposed_priority_for_conflicts(&[id]), 0);
-        assert_eq!(ws.unsaved_ids_in(None), vec![id]);
+        assert_eq!(ws.unsaved_ids_in(None), vec![id, other]);
         let analysis = ws.entry(id).unwrap().analysis.as_ref().unwrap();
         let issue = analysis.conflicts.first().unwrap();
         assert!(issue.field_label.contains("1: 2020-04-17"));
@@ -525,7 +520,7 @@ fn read_only_title_wins_in_both_orders_and_blocks_later_edits() {
         save_and_verify_ok(&mut ws, id);
         let saved = fs::read(&path).unwrap();
         assert!(has(&saved, &protected));
-        ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("Changed".into()));
+        ws.type_field(id, FormField::Title, "Changed");
         assert_eq!(
             ws.entry(id).unwrap().readiness(),
             ReadinessKind::NeedsDecision

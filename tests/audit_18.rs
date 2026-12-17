@@ -1,4 +1,5 @@
 mod common;
+use common::form::{FieldMode, FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
@@ -232,7 +233,7 @@ fn reload(k: &str, blank: bool) {
     if blank {
         add_remove_blank(&mut w, n, k);
     }
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+    w.type_field(n, FormField::Album, "Changed");
     let outside = single24(vec![new("TALB", "Outside"), new(k, "New\0Beta\0Extra")]);
     let tmp = p.with_extension("other");
     fs::write(&tmp, &outside).unwrap();
@@ -439,7 +440,7 @@ fn blank_first_control_and_explicit_clear_can_be_edited_again() {
         w.edit_list_row(n, k, "new-1", None);
         assert_eq!(rows(&w, n, k), ["Second"]);
         if k == "TPE1" {
-            w.edit_single_field(n, |e| e.artists = FieldEdit::Clear);
+            w.set_mode(&[n], FormField::Artists, FieldMode::Clear);
         } else {
             w.edit_extra_item(n, k, FieldEdit::<ExtraEditValue>::Clear);
         }

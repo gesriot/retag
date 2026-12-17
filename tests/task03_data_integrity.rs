@@ -8,6 +8,7 @@
 //! - Reload with multiple independent languages (`COMM`/`USLT`), real collision persistence, and Task 02 reload safety.
 
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::fs_macos::ReplaceError;
@@ -51,7 +52,7 @@ fn before_bin_copy_album_edit_preserves_tdrc_replaygain_and_readonly_tsse_byte_f
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
     // Edit ONLY Album -> 1-click save without Summary!
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Album".into()));
+    ws.type_field(id, FormField::Album, "Album");
     let plan = ws.build_save_plan(&[id], &HashSet::new());
     assert!(!plan.requires_summary, "Clean v2.4 before.bin with multi-value TDRC/RG + valid UTF-8 read-only TSSE should save cleanly in 1 click!");
     assert_eq!(plan.ready_to_write_ids, vec![id]);
@@ -125,7 +126,7 @@ fn source_accounting_stops_save_before_replace_on_intentional_omission_or_corrup
     let orig = v24_song(&[tdrc, txxx, tsse_ro, geob, pcnt]);
 
     let (path, mut ws, id) = write_and_add_one(&dir, "acct.mp3", &orig);
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Album".into()));
+    ws.type_field(id, FormField::Album, "Album");
     let orig_mtime = fs::metadata(&path).unwrap().modified().unwrap();
 
     // Prepare a real save job, then test 5 intentional plan corruptions!
@@ -227,7 +228,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
     let same_pcnt_bytes = [v24_tag(&[pcnt5.clone()]), v24_tag(&[pcnt5.clone()]), sample_mp3_audio()].concat();
     let (p_same, mut ws_same, id_same) = write_and_add_one(&dir, "same_pcnt.mp3", &same_pcnt_bytes);
     assert_eq!(ws_same.entry(id_same).unwrap().readiness(), ReadinessKind::Ready);
-    ws_same.edit_single_field(id_same, |e| e.album = FieldEdit::Set("Merged".into()));
+    ws_same.type_field(id_same, FormField::Album, "Merged");
     save_and_verify_ok(&mut ws_same, id_same);
     let mut f = File::open(&p_same).unwrap();
     let sc = scan_mp3_file(&mut f).unwrap();
@@ -245,7 +246,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
     let orig = [v24_tag(&[t_one]), v24_tag(&[t_two.clone()]), sample_mp3_audio()].concat();
     let (p_tit, mut ws_tit, id_tit) = write_and_add_one(&dir, "tit_diff.mp3", &orig);
     let mt_before = fs::metadata(&p_tit).unwrap().modified().unwrap();
-    ws_tit.edit_single_field(id_tit, |e| e.album = FieldEdit::Set("KeepDraft".into()));
+    ws_tit.type_field(id_tit, FormField::Album, "KeepDraft");
 
     let conf = ws_tit
         .entry(id_tit)
@@ -312,9 +313,9 @@ fn multivalue_dates_numbers_and_legacy_tyer_are_never_silently_truncated() {
     // 1. Editing Year on multi-value TDRC gives explicit error (never silently drops 2021); Clear removes it
     let mv_tdrc = v24_song(&[txt("TDRC", "2020\02021")]);
     let (_, mut ws, id) = write_and_add_one(&dir, "mv_date.mp3", &mv_tdrc);
-    ws.edit_single_field(id, |e| e.year = FieldEdit::Set("2024".into()));
+    ws.type_field(id, FormField::Year, "2024");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::InputError);
-    ws.edit_single_field(id, |e| e.year = FieldEdit::Clear);
+    ws.type_field(id, FormField::Year, "");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
     // 2. Multi-value TRCK ("3\012") MUST NOT silently become "3 / 12" or drop "12"
@@ -361,7 +362,7 @@ fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
     // 2. Read-only v2.4 Latin-1 (encoding=0) TIT2: blocked (cannot silently change 0x00 -> 0x03!)
     let ro_v24_l1 = v24_song(&[make_v24_frame("TIT2", [0x10, 0], b"\x00AsciiTitle")]);
     let (p2, mut ws2, id2) = write_and_add_one(&dir, "ro_l1.mp3", &ro_v24_l1);
-    ws2.edit_single_field(id2, |e| e.album = FieldEdit::Set("Album".into()));
+    ws2.type_field(id2, FormField::Album, "Album");
     let plan2 = ws2.build_save_plan(&[id2], &HashSet::new());
     let rep2 = ws2.execute_save_plan(&plan2, None);
     assert!(rep2.saved.is_empty() && fs::read(&p2).unwrap() == ro_v24_l1);
@@ -373,7 +374,7 @@ fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
     dli_payload.extend_from_slice(logical);
     let ro_dli = make_v24_frame("TSSE", [0x10, 0x01], &dli_payload);
     let (p3, mut ws3, id3) = write_and_add_one(&dir, "ro_dli.mp3", &v24_song(&[ro_dli]));
-    ws3.edit_single_field(id3, |e| e.album = FieldEdit::Set("Album".into()));
+    ws3.type_field(id3, FormField::Album, "Album");
     save_and_verify_ok(&mut ws3, id3);
     let saved3 = fs::read(&p3).unwrap();
     let expected_tsse = make_v24_frame("TSSE", [0x10, 0], logical);

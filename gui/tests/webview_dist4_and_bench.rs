@@ -17,6 +17,10 @@
 //!
 //! When neither env var is set, exits 0 immediately so `cargo test --workspace --locked` stays 100% autonomous.
 
+#[path = "../../tests/common/form.rs"]
+mod form_driver;
+use form_driver::{FormField, FormTestExt};
+
 use retag::encoding::sha256_hex;
 use retag::tags::id3v2::encode_synchsafe;
 use retag::workspace::Workspace;
@@ -1735,18 +1739,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                         let ids: Vec<u64> = ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                         {
                             let mut g = ws.lock().unwrap();
-                            g.apply_batch_edit(
-                                &ids,
-                                &retag::workspace::BatchEditRequest {
-                                    album: retag::workspace::BatchFieldAction::Replace(
-                                        "Cancel Save Midflight".into(),
-                                    ),
-                                    year: retag::workspace::BatchFieldAction::Keep,
-                                    disc: retag::workspace::BatchFieldAction::Keep,
-                                    artists: retag::workspace::BatchFieldAction::Keep,
-                                    front_cover: retag::workspace::BatchFieldAction::Keep,
-                                },
-                            );
+                            g.replace_batch_field(&ids, FormField::Album, "Cancel Save Midflight");
                         }
                         state.selected_ids = ids;
                         retag_gui::app::push_sync(&mut state, &eval, None);

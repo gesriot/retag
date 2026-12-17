@@ -1,4 +1,5 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::model::{ExtraEditValue, FieldEdit};
@@ -22,7 +23,7 @@ fn editing_only_edges_preserves_tabs_and_literal_backslashes() {
     let original = tagged(&[text("TIT2", "Word\\n")]);
     let (path, mut ws, id) = write_and_add_one(&dir, "title.mp3", &original);
     let edited = "\tWord\\n\r\n ";
-    ws.edit_single_field(id, |draft| draft.title = FieldEdit::Set(edited.into()));
+    ws.type_field(id, FormField::Title, edited);
     save_and_verify_ok(&mut ws, id);
     let after = fs::read(&path).unwrap();
     let exact = text("TIT2", edited);

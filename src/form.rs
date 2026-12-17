@@ -34,7 +34,7 @@ impl FormField {
         Self::Track,
         Self::Disc,
     ];
-    pub(crate) const SCALARS: [Self; 5] = [
+    const SCALARS: [Self; 5] = [
         Self::Title,
         Self::Album,
         Self::Year,
@@ -42,7 +42,7 @@ impl FormField {
         Self::Disc,
     ];
 
-    pub(crate) fn key(self) -> &'static str {
+    fn key(self) -> &'static str {
         match self {
             Self::Title => "TIT2",
             Self::Artists => ARTISTS,
@@ -53,7 +53,7 @@ impl FormField {
         }
     }
 
-    pub(crate) fn scalar(self, edits: &ManualEdits) -> &FieldEdit<String> {
+    fn scalar(self, edits: &ManualEdits) -> &FieldEdit<String> {
         match self {
             Self::Title => &edits.title,
             Self::Album => &edits.album,
@@ -64,7 +64,7 @@ impl FormField {
         }
     }
 
-    pub(crate) fn scalar_mut(self, edits: &mut ManualEdits) -> &mut FieldEdit<String> {
+    fn scalar_mut(self, edits: &mut ManualEdits) -> &mut FieldEdit<String> {
         match self {
             Self::Title => &mut edits.title,
             Self::Album => &mut edits.album,
@@ -75,7 +75,7 @@ impl FormField {
         }
     }
 
-    pub(crate) fn shown_scalar(self, analysis: Option<&AnalyzedFile>) -> &str {
+    fn shown_scalar(self, analysis: Option<&AnalyzedFile>) -> &str {
         analysis
             .and_then(|analysis| match self {
                 Self::Title => analysis.title.as_deref(),
@@ -115,7 +115,7 @@ impl FormField {
         }
     }
 
-    pub(crate) fn has_edit(self, edits: &ManualEdits) -> bool {
+    fn has_edit(self, edits: &ManualEdits) -> bool {
         match self {
             Self::Artists => edits.artists.is_changed() || edits.list_edits.contains_key(ARTISTS),
             Self::Year => edits.year.is_changed() || edits.year_keep_only,

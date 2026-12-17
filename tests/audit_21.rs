@@ -1,9 +1,9 @@
 //! Аудит 21. Возврат исходного значения и контроль явных правок в чистом P4.
 mod common;
+use common::form::{FieldMode, FormField, FormTestExt};
 use common::*;
 use retag::{
-    model::FieldEdit,
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
@@ -38,19 +38,15 @@ fn set(w: &mut Workspace, n: u64, k: &str, value: &str) {
         w.edit_list_row(n, k, &id, Some(value.into()));
         return;
     }
-    let op = if value.is_empty() {
-        FieldEdit::Clear
-    } else {
-        FieldEdit::Set(value.into())
-    };
-    w.edit_single_field(n, |e| match k {
-        "TIT2" => e.title = op,
-        "TALB" => e.album = op,
-        "TDRC" => e.year = op,
-        "TRCK" => e.track = op,
-        "TPOS" => e.disc = op,
+    let field = match k {
+        "TIT2" => FormField::Title,
+        "TALB" => FormField::Album,
+        "TDRC" => FormField::Year,
+        "TRCK" => FormField::Track,
+        "TPOS" => FormField::Disc,
         _ => unreachable!(),
-    });
+    };
+    w.type_field(n, field, value);
 }
 fn back(w: &mut Workspace, n: u64, k: &str, visible: &str) {
     let interim = match k {
@@ -176,14 +172,10 @@ fn batch_year_return_does_not_keep_a_stale_draft() {
     let d = TempTestDir::new("retag21year");
     let (p, mut w, n) = write_and_add_one(&d, "year.mp3", &src("TDRC", "2020-04-02", 0));
     let t = stamp(&p);
+    let other_path = d.write_file("other.mp3", &src("TDRC", "2020-03-02", 0));
+    let other = w.add_files(&[other_path]).added_ids[0];
     for y in ["2024", "2020"] {
-        w.apply_batch_edit(
-            &[n],
-            &BatchEditRequest {
-                year: BatchFieldAction::Replace(y.into()),
-                ..Default::default()
-            },
-        );
+        w.type_slot(&[n, other], FormField::Year, 0, y).unwrap();
     }
     let plan = w.build_save_plan(&[n], &Default::default());
     assert_eq!(plan.unchanged_ids, [n]);
@@ -197,7 +189,9 @@ fn untouched_batch_control() {
     let (p, mut w, n) =
         write_and_add_one(&d, "list.mp3", &src("TPE1", "  Cafe\u{301}  \0\0Old", 0));
     let t = stamp(&p);
-    w.apply_batch_edit(&[n], &Default::default());
+    let other_path = d.write_file("other.mp3", &src("TPE1", "Alpha", 0));
+    let other = w.add_files(&[other_path]).added_ids[0];
+    w.set_mode(&[n, other], FormField::Artists, FieldMode::Keep);
     let plan = w.build_save_plan(&[n], &Default::default());
     assert_eq!(plan.unchanged_ids, [n]);
     w.execute_save_plan(&plan, None);
@@ -207,13 +201,9 @@ fn untouched_batch_control() {
 fn explicit_list_replacement_control() {
     let d = TempTestDir::new("retag21artists");
     let (p, mut w, n) = write_and_add_one(&d, "list.mp3", &src("TPE1", "Alpha\0Beta", 0));
-    w.apply_batch_edit(
-        &[n],
-        &BatchEditRequest {
-            artists: BatchFieldAction::Replace(vec!["Alpha".into(), "Beta".into(), "New".into()]),
-            ..Default::default()
-        },
-    );
+    let other_path = d.write_file("other.mp3", &src("TPE1", "Alpha\0Beta", 0));
+    let other = w.add_files(&[other_path]).added_ids[0];
+    w.replace_batch_artists(&[n, other], &["Alpha", "Beta", "New"]);
     save_and_verify_ok(&mut w, n);
     contains(&p, "TPE1", "Alpha\0Beta\0New", 0)
 }

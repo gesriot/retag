@@ -1,9 +1,10 @@
 //! Точное значение введённого текста и отмена создания новой записи в ⌘E.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{ExtraEditValue, FieldEdit},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 
@@ -56,17 +57,12 @@ fn exact(k: &str, before: &str, entered: &str, expected: &str, batch: bool) {
         [n]
     );
     if batch {
-        w.apply_batch_edit(
-            &[n],
-            &BatchEditRequest {
-                album: BatchFieldAction::Replace(entered.into()),
-                ..Default::default()
-            },
-        );
+        let other = w.add_files(&[d.write_file("album-other.mp3", &old)]).added_ids[0];
+        w.replace_batch_field(&[n, other], FormField::Album, entered);
     } else {
         match k {
-            "TIT2" => w.edit_single_field(n, |e| e.title = FieldEdit::Set(entered.into())),
-            "TALB" => w.edit_single_field(n, |e| e.album = FieldEdit::Set(entered.into())),
+            "TIT2" => w.type_field(n, FormField::Title, entered),
+            "TALB" => w.type_field(n, FormField::Album, entered),
             _ => new_item(&mut w, n, k, entered),
         }
     }

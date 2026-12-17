@@ -3,10 +3,11 @@ mod images;
 use images::*;
 
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 fn new(k: &str, v: &str) -> Vec<u8> {
@@ -134,7 +135,7 @@ fn invalid_one(b: &[u8], file: &str) {
     let result = make_new_picture(b.to_vec(), Some(file.to_string()));
     let accepted = result.is_ok();
     if let Ok(data) = result {
-        w.edit_single_field(n, |e| e.front_cover = FieldEdit::Set(data));
+        w.set_front_cover(&[n], data);
     }
     let plan = w.build_save_plan(&[n], &Default::default());
     let rep = w.execute_save_plan(&plan, None);
@@ -185,9 +186,7 @@ fn damaged_present_adler() {
 }
 fn apply_picked(ws: &mut Workspace, ids: &[u64], data: &[u8]) {
     if let Ok(picture) = make_new_picture(data.to_vec(), None) {
-        let mut r = BatchEditRequest::default();
-        r.front_cover = BatchFieldAction::Replace(picture);
-        ws.apply_batch_edit(ids, &r);
+        ws.set_front_cover(ids, picture);
     }
 }
 #[test]
@@ -253,7 +252,7 @@ fn preexisting_bad_cover_not_discarded_on_album_change() {
         pic(4, "Back", BLUE, 0),
     ]);
     let (p, mut w, n) = write_and_add_one(&d, "p.mp3", &src);
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+    w.type_field(n, FormField::Album, "Changed");
     save_and_verify_ok(&mut w, n);
     let b = fs::read(p).unwrap();
     assert!(has(&b, &pic(3, "Old", NOPALETTE, 0)) && has(&b, BLUE) && has(&b, b"Changed"));
@@ -301,7 +300,7 @@ fn must_hold(src: Vec<u8>, change: bool) {
     let (p, mut w, n) = write_and_add_one(&d, "p.mp3", &src);
     let s = stamp(&p);
     if change {
-        w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+        w.type_field(n, FormField::Album, "Changed");
     }
     let r = ready(&w, n);
     let decisions = blockers(&w, n);
@@ -372,7 +371,7 @@ fn collision_bad_first() {
 fn only_explicitly_excluded_record_is_lost() {
     let d = TempTestDir::new("a15-exclude");
     let (p, mut w, n) = write_and_add_one(&d, "p.mp3", &collision(false));
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+    w.type_field(n, FormField::Album, "Changed");
     let questions = blockers(&w, n);
     assert_eq!(
         questions.len(),
@@ -396,7 +395,7 @@ fn valid_languages_units_and_kinds() {
         let d = TempTestDir::new("a15-ok");
         let src = song(4, syncbody(lang, unit, kind));
         let (p, mut w, n) = write_and_add_one(&d, "p.mp3", &src);
-        w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+        w.type_field(n, FormField::Album, "Changed");
         save_and_verify_ok(&mut w, n);
         let b = fs::read(p).unwrap();
         assert!(
@@ -441,7 +440,7 @@ fn sylt_output_mutations_cannot_replace_the_original() {
     let dir = TempTestDir::new("a15-plan");
     let original = song(4, syncbody(b"XXX", 2, 1));
     let (path, mut workspace, id) = write_and_add_one(&dir, "forged.mp3", &original);
-    workspace.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Changed".into()));
+    workspace.type_field(id, FormField::Album, "Changed");
     let before = stamp(&path);
     for mutation in 0..3 {
         let mut job = workspace.prepare_save_job(id, None).unwrap();
@@ -480,7 +479,7 @@ fn long_disk_sylt_pages_preserve_text_and_follow_disk_identity() {
         expected.push_str(&format!("[MPEG-кадр {timestamp}] {text}\n"));
     }
     let (path, mut workspace, id) = write_and_add_one(&dir, "long.mp3", &song(4, body));
-    workspace.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Changed".into()));
+    workspace.type_field(id, FormField::Album, "Changed");
     let disk = workspace.inspect_file_from_disk(id).unwrap();
     let frame = &disk.blocks[0].frames[1];
     assert!(frame.sylt_paginated && frame.value.contains("Фрагменты – 3"));
@@ -620,7 +619,7 @@ fn legacy_sylt_rechecks_a_provisional_copy_across_id3_blocks() {
         sample_mp3_audio(),
     ].concat();
     let (path, mut workspace, id) = write_and_add_one(&dir, "legacy.mp3", &src);
-    workspace.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Changed".into()));
+    workspace.type_field(id, FormField::Album, "Changed");
     assert_eq!(ready(&workspace, id), ReadinessKind::NeedsDecision);
     workspace.set_encoding_for_file(id, None, LegacyEncoding::Windows1251);
     let key = "conflict:SYLT:rus:Words";
@@ -667,7 +666,7 @@ fn damaged_only_slt_requires_full_clear_after_exact_exclusion() {
 fn invalid_picture_preserves_a_pending_front_cover_removal() {
     let dir = TempTestDir::new("a15-remove");
     let (path, mut workspace, id) = write_and_add_one(&dir, "cover.mp3", &origin(0));
-    workspace.edit_single_field(id, |edit| edit.front_cover = FieldEdit::Clear);
+    workspace.clear_front_cover(&[id]);
     let version = workspace.entry(id).unwrap().draft_version;
     apply_picked(&mut workspace, &[id], INDEXBAD);
     assert_eq!(workspace.entry(id).unwrap().draft_version, version);
@@ -688,7 +687,7 @@ fn version_specific_sylt_header_utf8_and_readonly_flags() {
     for (v,kind) in [(2, 5), (3, 6), (4, 8)] {
         let dir = TempTestDir::new("a15-version");
         let (path, mut workspace, id) = write_and_add_one(&dir, "version.mp3", &song(v, syncbody(b"eng", 2, kind)));
-        workspace.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Changed".into()));
+        workspace.type_field(id, FormField::Album, "Changed");
         save_and_verify_ok(&mut workspace, id);
         assert!(has(&fs::read(path).unwrap(), &sylt(b"eng", 2, kind)));
     }
@@ -696,7 +695,7 @@ fn version_specific_sylt_header_utf8_and_readonly_flags() {
     let ro = make_v24_frame("SYLT", [0x10, 0], &syncbody(b"XXX", 1, 3));
     let src = single24(vec![new("TALB", "Keep"), sylt(b"xxx", 1, 3), ro.clone()]);
     let (path, mut workspace, id) = write_and_add_one(&dir, "flags.mp3", &src);
-    workspace.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Changed".into()));
+    workspace.type_field(id, FormField::Album, "Changed");
     save_and_verify_ok(&mut workspace, id);
     assert!(has(&fs::read(path).unwrap(), &ro));
 }

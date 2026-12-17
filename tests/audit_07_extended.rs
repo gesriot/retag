@@ -1,4 +1,5 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::model::{FieldEdit, ReadinessKind};
@@ -215,7 +216,7 @@ fn external_replacement_and_reload_invalidate_block_exclusion_and_clear_plan() {
     let meta = fs::metadata(&path).unwrap();
     assert!(ws.execute_save_plan(&plan, None).saved.is_empty());
     assert_eq!(fs::read(&path).unwrap(), fresh);
-    ws.edit_single_field(id, |draft| draft.album = FieldEdit::Set("Draft".into()));
+    ws.type_field(id, FormField::Album, "Draft");
     ws.reload_reapply_edits(id).unwrap();
     assert_eq!(
         ws.entry(id).unwrap().edits.album,
@@ -305,7 +306,7 @@ fn missing_or_contradictory_ape_partners_forbid_any_write() {
     {
         let original = original.concat();
         let (path, mut ws, id) = write_and_add_one(&dir, &format!("{index}.mp3"), &original);
-        ws.edit_single_field(id, |draft| draft.album = FieldEdit::Set("Draft".into()));
+        ws.type_field(id, FormField::Album, "Draft");
         let entry = ws.entry(id).unwrap();
         assert_eq!(entry.readiness(), ReadinessKind::Unsupported);
         assert_eq!(

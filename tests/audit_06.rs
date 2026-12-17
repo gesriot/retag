@@ -1,5 +1,6 @@
 //! Независимые проверки Retag, аудит 06. Только синтетические файлы.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     encoding::LegacyEncoding,
@@ -26,7 +27,7 @@ fn inspect(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..b.len().saturating_sub(sample_mp3_audio().len())]).into_owned()
 }
 fn album(w: &mut Workspace, n: u64) {
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Album".into()));
+    w.type_field(n, FormField::Album, "Album");
 }
 fn included(p: &Path, expected: &[u8]) {
     let b = fs::read(p).unwrap();

@@ -1,7 +1,8 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
-use retag::model::{FieldEdit, ReadinessKind};
+use retag::model::ReadinessKind;
 use retag::tags::{apev2::build_apev2_tag, lyrics3::build_lyrics3v2, scan_mp3_file};
 use retag::workspace::Workspace;
 use std::{fs, io::Cursor, os::unix::fs::MetadataExt, path::Path, sync::atomic::AtomicBool};
@@ -107,7 +108,7 @@ fn comment_exclusion_keeps_v11_track_genre_and_an_explicit_replacement() {
     let dir = TempTestDir::new("audit08-comment");
     let (path, mut ws, id) = write_and_add_one(&dir, "comment.mp3", &[audio.clone(), v1].concat());
     let issue = unresolved_field(&ws, id);
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("New Album".into()));
+    ws.type_field(id, FormField::Album, "New Album");
     assert_eq!(unresolved_field(&ws, id), issue);
     ws.set_extra_included(id, &issue, false);
     let plan = ws.build_save_plan(&[id], &Default::default());
@@ -191,7 +192,7 @@ fn two_verified_tail_layouts_remain_ambiguous_after_edit_or_bulk_confirmation() 
     assert_eq!(&original[offset - 10..offset - 7], b"3DI");
     let dir = TempTestDir::new("audit08-dual-layout");
     let (path, mut ws, id) = write_and_add_one(&dir, "dual.mp3", &original);
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Draft".into()));
+    ws.type_field(id, FormField::Album, "Draft");
     assert_eq!(ws.confirm_suggested_encodings(&[id]), 0);
     let entry = ws.entry(id).unwrap();
     assert_eq!(entry.readiness(), ReadinessKind::Unsupported);
@@ -230,7 +231,7 @@ fn corrupt_sizes_cannot_fall_back_to_an_embedded_tag_marker() {
         assert_eq!(&original[start..start + 3], b"TAG");
         let (path, mut ws, id) = write_and_add_one(&dir, &format!("{index}.mp3"), &original);
         let before = stamp(&path);
-        ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Draft".into()));
+        ws.type_field(id, FormField::Album, "Draft");
         let entry = ws.entry(id).unwrap();
         assert_eq!(entry.readiness(), ReadinessKind::Unsupported);
         assert!(entry.scanned.as_ref().unwrap().id3v1.is_none());

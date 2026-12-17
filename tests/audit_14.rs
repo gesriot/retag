@@ -1,8 +1,9 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
-    model::{FieldEdit, ReadinessKind},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    model::ReadinessKind,
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 fn new(k: &str, v: &str) -> Vec<u8> {
@@ -124,7 +125,7 @@ fn invalid_one(b: &[u8], file: &str) {
     let result = make_new_picture(b.to_vec(), Some(file.to_string()));
     let accepted = result.is_ok();
     if let Ok(data) = result {
-        w.edit_single_field(n, |e| e.front_cover = FieldEdit::Set(data));
+        w.set_front_cover(&[n], data);
     }
     let plan = w.build_save_plan(&[n], &Default::default());
     let rep = w.execute_save_plan(&plan, None);
@@ -186,9 +187,7 @@ fn batch_case(valid: bool) {
     let target = if valid { GRAY } else { &GREEN[..53] };
     let result = make_new_picture(target.to_vec(), None);
     if let Ok(data) = result {
-        let mut req = BatchEditRequest::default();
-        req.front_cover = BatchFieldAction::Replace(data);
-        w.apply_batch_edit(&[n, m], &req);
+        w.set_front_cover(&[n, m], data);
     }
     let plan = w.build_save_plan(&[n, m], &Default::default());
     let rep = w.execute_save_plan(&plan, None);
@@ -228,12 +227,10 @@ fn valid_jpeg_batch_preserves_back_and_audio() {
 fn failed_choice_keeps_unsaved_png() {
     let d = TempTestDir::new("a14-draft");
     let (_, mut w, n) = write_and_add_one(&d, "draft.mp3", &origin(0));
-    w.edit_single_field(n, |e| {
-        e.front_cover = FieldEdit::Set(make_new_picture(GREEN.to_vec(), None).unwrap())
-    });
+    w.set_front_cover(&[n], make_new_picture(GREEN.to_vec(), None).unwrap());
     let v = w.entry(n).unwrap().draft_version;
     if let Ok(pic) = make_new_picture(GRAY[..3].to_vec(), None) {
-        w.edit_single_field(n, |e| e.front_cover = FieldEdit::Set(pic));
+        w.set_front_cover(&[n], pic);
     }
     assert_eq!(v, w.entry(n).unwrap().draft_version);
     assert_eq!(w.load_front_cover_bytes(n).unwrap().1, GREEN);
@@ -250,9 +247,7 @@ fn description_case(flag: u8, remove: bool, occupied_next: bool) {
     let src = single24(frames);
     let d = TempTestDir::new("a14-desc");
     let (p, mut w, n) = write_and_add_one(&d, "cover.mp3", &src);
-    w.edit_single_field(n, |e| {
-        e.front_cover = FieldEdit::Set(make_new_picture(GREEN.to_vec(), None).unwrap())
-    });
+    w.set_front_cover(&[n], make_new_picture(GREEN.to_vec(), None).unwrap());
     if remove {
         let id = if flag != 0 {
             assert_eq!(ready(&w, n), ReadinessKind::NeedsDecision);
@@ -396,7 +391,7 @@ fn unrelated_edit_preserves_preexisting_opaque_picture() {
     ]);
     let d = TempTestDir::new("a14-legacy");
     let (p, mut w, n) = write_and_add_one(&d, "old.mp3", &src);
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+    w.type_field(n, FormField::Album, "Changed");
     save_and_verify_ok(&mut w, n);
     let b = fs::read(p).unwrap();
     assert!(
@@ -426,7 +421,7 @@ fn validated_progressive_jpeg_is_written_without_transcoding() {
     assert_eq!(picture.sha256, retag::encoding::sha256_hex(&bytes));
     assert_eq!(picture.bytes.as_slice(), bytes);
     let (path, mut workspace, id) = write_and_add_one(&dir, "progressive.mp3", &origin(0));
-    workspace.edit_single_field(id, |edit| edit.front_cover = FieldEdit::Set(picture));
+    workspace.set_front_cover(&[id], picture);
     save_and_verify_ok(&mut workspace, id);
     let disk = fs::read(path).unwrap();
     assert!(has(&disk, &apic_payload_utf8("image/jpeg", 3, "Front cover (2)", &bytes)));
@@ -468,9 +463,7 @@ fn substituted_replacement_pixels_are_caught_before_replacing_mp3() {
     let dir = TempTestDir::new("a14-substituted-picture");
     let original = origin(0);
     let (path, mut workspace, id) = write_and_add_one(&dir, "forged.mp3", &original);
-    workspace.edit_single_field(id, |edit| {
-        edit.front_cover = FieldEdit::Set(make_new_picture(GREEN.to_vec(), None).unwrap());
-    });
+    workspace.set_front_cover(&[id], make_new_picture(GREEN.to_vec(), None).unwrap());
     let before = stamp(&path);
     let mut job = workspace.prepare_save_job(id, None).unwrap();
     let data = job.out_frames.iter_mut().find_map(|frame| match frame {

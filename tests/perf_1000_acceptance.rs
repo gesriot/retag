@@ -14,10 +14,10 @@
 //! Set `RETAG_AUDIO_MB=20` for full 20 MB/file (20 GB total) reference benchmark.
 
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::fs_macos::compute_file_snapshot;
-use retag::model::FieldEdit;
 use retag::tags::id3v2::encode_synchsafe;
 use retag::workspace::{
     SaveOneOutcome, StagePathOutcome, Workspace, expand_input_paths, stage_candidate_path,
@@ -178,9 +178,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
         let mut g = ws.lock().unwrap();
         let ids: Vec<u64> = g.entries.iter().map(|e| e.id).collect();
         for (idx, &id) in ids.iter().enumerate() {
-            g.edit_single_field(id, |ed| {
-                ed.title = FieldEdit::Set(format!("Updated Track {idx:04}"));
-            });
+            g.type_field(id, FormField::Title, format!("Updated Track {idx:04}"));
         }
         ids
     };
@@ -211,9 +209,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
     {
         let mut g = ws.lock().unwrap();
         for (idx, &id) in all_ids.iter().enumerate() {
-            g.edit_single_field(id, |ed| {
-                ed.title = FieldEdit::Set(format!("Cancel Check {idx:04}"));
-            });
+            g.type_field(id, FormField::Title, format!("Cancel Check {idx:04}"));
         }
     }
     let cancel_plan = ws.lock().unwrap().build_save_plan(&all_ids, &HashSet::new());

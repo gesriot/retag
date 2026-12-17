@@ -1564,7 +1564,7 @@ pub fn handle_ipc(
                 show_form_error(FormError::Saving, eval);
                 return;
             }
-            ws.edit_single_field(id, |ed| ed.year_keep_only = true);
+            ws.keep_year_only(id);
             drop(ws);
             state.invalidate_full_clear();
             push_single_row_sync(state, id, eval, #[cfg(target_os = "macos")] menus);
@@ -1623,9 +1623,7 @@ pub fn handle_ipc(
                 return;
             }
             state.invalidate_full_clear();
-            let mut req = BatchEditRequest::default();
-            req.front_cover = BatchFieldAction::Clear;
-            state.ws.lock().unwrap().apply_batch_edit(&ids, &req);
+            state.ws.lock().unwrap().clear_front_cover(&ids);
             push_sync(
                 state,
                 eval,
@@ -2779,9 +2777,7 @@ pub fn handle_user_event(
             match result {
                 Ok(pic) => {
                     state.invalidate_full_clear();
-                    let mut req = BatchEditRequest::default();
-                    req.front_cover = BatchFieldAction::Replace(pic);
-                    state.ws.lock().unwrap().apply_batch_edit(&valid_ids, &req);
+                    state.ws.lock().unwrap().set_front_cover(&valid_ids, pic);
                     push_sync(
                         state,
                         eval,

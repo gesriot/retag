@@ -25,7 +25,11 @@ impl Drop for Files {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
-use retag::{model::FieldEdit, workspace::Workspace};
+#[path = "../../tests/common/form.rs"]
+mod form_driver;
+use form_driver::{FormField, FormTestExt};
+
+use retag::{workspace::Workspace};
 use retag_gui::ipc::build_summary_modal;
 fn check(kind: &str) {
     let dir = Files::new(kind);
@@ -56,13 +60,11 @@ fn check(kind: &str) {
     assert_eq!(ids.len(), 2);
     for &n in &ids {
         w.build_snapshot_for_entry(n, None).unwrap();
-        w.edit_single_field(n, |e| {
-            if kind == "readonly:TIT2" {
-                e.title = FieldEdit::Set("New".into())
-            } else {
-                e.album = FieldEdit::Set("Album".into())
-            }
-        });
+        if kind == "readonly:TIT2" {
+            w.type_field(n, FormField::Title, "New");
+        } else {
+            w.type_field(n, FormField::Album, "Album");
+        }
     }
     let view = build_summary_modal(&w, &ids, &Default::default(), true, 1);
     for &n in &ids {
@@ -120,7 +122,7 @@ fn file_alter_and_readonly_are_distinct_and_have_one_action_row_each() {
     let mut w = Workspace::new();
     let id = w.add_files(&[path]).added_ids[0];
     w.build_snapshot_for_entry(id, None).unwrap();
-    w.edit_single_field(id, |e| e.title = FieldEdit::Set("New".into()));
+    w.type_field(id, FormField::Title, "New");
     let view = build_summary_modal(&w, &[id, id], &Default::default(), true, 1);
     assert_eq!(view.files.len(), 1);
     assert_eq!(view.files[0].decision_count, 2);

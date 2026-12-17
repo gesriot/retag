@@ -1,4 +1,5 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
@@ -41,7 +42,7 @@ fn lang(id: &str, l: &[u8], desc: &str, txt: &[u8], flag: u8) -> Vec<u8> {
     )
 }
 fn album(w: &mut Workspace, n: u64) {
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+    w.type_field(n, FormField::Album, "Changed");
 }
 
 fn must_hold(src: Vec<u8>, change: bool) {
@@ -49,7 +50,7 @@ fn must_hold(src: Vec<u8>, change: bool) {
     let (p, mut w, n) = write_and_add_one(&d, "p.mp3", &src);
     let s = stamp(&p);
     if change {
-        w.edit_single_field(n, |e| e.album = FieldEdit::Set("Changed".into()));
+        w.type_field(n, FormField::Album, "Changed");
     }
     let r = ready(&w, n);
     let decisions = blockers(&w, n);
@@ -338,12 +339,11 @@ fn source_bound_decisions_for_two_bad_comments_survive_neither_replacement_nor_r
     };
     let source = [first.clone(), other(b"123"), sample_mp3_audio()].concat();
     let (path, mut w, id) = write_and_add_one(&dir, "multi.mp3", &source);
-    w.edit_single_field(id, |edit| {
-        edit.extra_edits.insert(
-            "COMM:und:".into(),
-            FieldEdit::Set(ExtraEditValue::CommentText("Edited".into())),
-        );
-    });
+    w.edit_extra_item(
+        id,
+        "COMM:und:",
+        FieldEdit::Set(ExtraEditValue::CommentText("Edited".into())),
+    );
     let rows = blockers(&w, id);
     assert_eq!(rows.len(), 2);
     w.set_extra_included(id, &rows[0], false);

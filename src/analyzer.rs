@@ -747,52 +747,32 @@ fn unrepresentable_list_end(content: &ParsedFrameContent) -> Option<&RawTextComp
     }.filter(|part| part.decoded_initial.is_empty())
 }
 
-/// Text shown by the scalar editor when there is a single readable source.
-/// Keep this comparison separate from serialization: returning to this text
-/// restores the source frame, including parts that share one input control.
-pub(crate) fn original_scalar_input(scanned: &ScannedFile, key: &str) -> Option<String> {
-    if !scanned.ambiguous_boundaries.is_empty()
+/// Preserve the line-break hint for title and album values with one readable source.
+pub(crate) fn scalar_source_has_line_breaks(scanned: &ScannedFile, key: &str) -> bool {
+    if !matches!(key, "TIT2" | "TALB")
+        || !scanned.ambiguous_boundaries.is_empty()
         || scanned.id3v2_blocks.iter().any(|block| block.has_structural_error)
-        || scanned.id3v1.as_ref().is_some_and(|tag| match key {
-            "TIT2" => tag.title.is_some(),
-            "TALB" => tag.album.is_some(),
-            "TDRC" => tag.year.is_some(),
-            "TRCK" => tag.track.is_some(),
-            _ => false,
+        || scanned.id3v1.as_ref().is_some_and(|tag| {
+            if key == "TIT2" { tag.title.is_some() } else { tag.album.is_some() }
         })
     {
-        return None;
+        return false;
     }
 
     let mut candidates = scanned.id3v2_blocks.iter().flat_map(|block| &block.frames)
-        .filter(|frame| {
-            let id = frame.target_v24_id.as_deref().unwrap_or(&frame.original_id);
-            id == key || key == "TDRC" && matches!(id, "TYER" | "TDAT" | "TIME")
-        });
+        .filter(|frame| frame.target_v24_id.as_deref().unwrap_or(&frame.original_id) == key);
     let Some(source) = candidates.next() else {
-        return Some(String::new());
+        return false;
     };
     if candidates.next().is_some() || source.target_v24_id.as_deref() != Some(key) {
-        return None;
+        return false;
     }
     let ParsedFrameContent::Text { values, .. } = &source.content else {
-        return None;
+        return false;
     };
-    if values.is_empty() || unrepresentable_list_end(&source.content).is_some()
-        || values.iter().any(|part| part.unicode_error.is_some() || part.needs_encoding_confirm)
-    {
-        return None;
-    }
-
-    match (key, values.as_slice()) {
-        ("TIT2" | "TALB", parts) => Some(parts.iter()
-            .map(|part| part.decoded_initial.as_str()).collect::<Vec<_>>().join(" / ")),
-        ("TDRC", [part]) => DateValue::parse_iso(&part.decoded_initial).ok()
-            .map(|date| date.year_string()),
-        ("TRCK" | "TPOS", [part]) => TrackDiscNumber::parse_source(&part.decoded_initial, key)
-            .filter(TrackDiscNumber::is_valid).map(|number| number.raw),
-        _ => None,
-    }
+    unrepresentable_list_end(&source.content).is_none()
+        && values.iter().all(|part| part.unicode_error.is_none() && !part.needs_encoding_confirm)
+        && values.iter().any(|part| part.decoded_initial.contains(['\r', '\n']))
 }
 
 fn replaced_by_text_edit(id: &str, content: &ParsedFrameContent, edits: &ManualEdits) -> bool {

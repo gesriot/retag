@@ -3,6 +3,7 @@
 
 #[path = "../tests/common/mod.rs"]
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::analyzer::analyze_and_plan;
 use retag::fs_macos::compute_file_snapshot;
@@ -29,7 +30,7 @@ fn external_change_between_index_and_first_snapshot_must_survive() {
     let p = d.write_file("song.mp3", &v24(&[text("TIT2", "Old")]));
     let mut w = Workspace::new();
     let id = w.add_files(std::slice::from_ref(&p)).added_ids[0];
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Mine".into()));
+    w.type_field(id, FormField::Album, "Mine");
     let s = w.entry(id).unwrap().scanned.as_ref().unwrap();
     let (start, len) = (s.preserved_start, s.preserved_len);
     let external = v24(&[text("TIT2", "New")]);
@@ -114,7 +115,7 @@ fn keep_opaque_relative_order_on_unrelated_edit() {
         make_v24_frame("PRIV", [0, 0], b"a.example\0three"),
     ];
     let (path, mut w, id) = write_and_add_one(&d, "order.mp3", &v24(&input));
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Other".into()));
+    w.type_field(id, FormField::Album, "Other");
     save_and_verify_ok(&mut w, id);
     let bytes = fs::read(path).unwrap();
     let offsets: Vec<_> = input
@@ -135,7 +136,7 @@ fn readonly_title_edit_requires_a_decision() {
         "ro.mp3",
         &v24(&[make_v24_frame("TIT2", [0x10, 0], &text_payload_utf8("Old"))]),
     );
-    w.edit_single_field(id, |e| e.title = FieldEdit::Set("New".into()));
+    w.type_field(id, FormField::Title, "New");
     assert_eq!(
         w.entry(id).unwrap().readiness(),
         ReadinessKind::NeedsDecision
@@ -245,7 +246,7 @@ fn a_new_audio_layout_cannot_use_old_tag_boundaries() {
     let p = d.write_file("layout.mp3", &[tag, sample_mp3_audio()].concat());
     let mut w = Workspace::new();
     let id = w.add_files(std::slice::from_ref(&p)).added_ids[0];
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Mine".into()));
+    w.type_field(id, FormField::Album, "Mine");
     let s = w.entry(id).unwrap().scanned.as_ref().unwrap();
     let (start, len) = (s.preserved_start, s.preserved_len);
     let external = retag::mpeg::make_valid_mp3_frames(7);

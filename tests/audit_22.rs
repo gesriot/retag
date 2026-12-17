@@ -1,5 +1,6 @@
 //! Возврат исходного текста без потери составных символов, служебных флагов и соседей.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{ExtraEditValue, FieldEdit},
@@ -30,8 +31,8 @@ fn edit(w: &mut Workspace, id: u64, k: &str, v: &str) {
                 ExtraEditValue::LyricsText(v.into())
             }),
         ),
-        "TIT2" => w.edit_single_field(id, |e| e.title = FieldEdit::Set(v.into())),
-        "TALB" => w.edit_single_field(id, |e| e.album = FieldEdit::Set(v.into())),
+        "TIT2" => w.type_field(id, FormField::Title, v),
+        "TALB" => w.type_field(id, FormField::Album, v),
         _ => {
             let row = w
                 .entry(id)

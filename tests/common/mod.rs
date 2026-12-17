@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod form;
+
 use retag::mpeg::make_valid_mp3_frames;
 use retag::tags::id3v2::{apply_unsync, encode_synchsafe};
 use std::path::{Path, PathBuf};

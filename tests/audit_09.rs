@@ -1,5 +1,6 @@
 //! Аудит 09. Решения по разным источникам одного поля. Только временные MP3.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{ExtraEditValue, FieldEdit, ReadinessKind},
@@ -161,11 +162,11 @@ fn composer_switch_readonly() {
 
 fn edit(w: &mut Workspace, n: u64, id: &str, val: &str) {
     match id {
-        "TIT2" => w.edit_single_field(n, |e| e.title = FieldEdit::Set(val.into())),
-        "TPE1" => w.edit_single_field(n, |e| e.artists = FieldEdit::Set(vec![val.into()])),
-        "TRCK" => w.edit_single_field(n, |e| e.track = FieldEdit::Set(val.into())),
-        "TPOS" => w.edit_single_field(n, |e| e.disc = FieldEdit::Set(val.into())),
-        "TDRC" => w.edit_single_field(n, |e| e.year = FieldEdit::Set(val.into())),
+        "TIT2" => w.type_field(n, FormField::Title, val),
+        "TPE1" => w.type_artist(n, val),
+        "TRCK" => w.type_field(n, FormField::Track, val),
+        "TPOS" => w.type_field(n, FormField::Disc, val),
+        "TDRC" => w.type_field(n, FormField::Year, val),
         "TCON" => w.edit_extra_item(
             n,
             id,
@@ -186,9 +187,7 @@ fn edit(w: &mut Workspace, n: u64, id: &str, val: &str) {
             "USLT:eng:",
             FieldEdit::Set(ExtraEditValue::LyricsText(val.into())),
         ),
-        "APIC" => w.edit_single_field(n, |e| {
-            e.front_cover = FieldEdit::Set(make_new_picture(sample_png(), None).unwrap())
-        }),
+        "APIC" => w.set_front_cover(&[n], make_new_picture(sample_png(), None).unwrap()),
         _ => unreachable!(),
     }
 }
@@ -360,7 +359,7 @@ fn unrelated_edit_keeps_an_unchanged_source_exclusion() {
     w.resolve_conflict(n, &cid, 0);
     let issue = reasons(&w, n)[0].clone();
     w.set_extra_included(n, &issue, false);
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Fresh".into()));
+    w.type_field(n, FormField::Album, "Fresh");
     assert_eq!(ready(&w, n), ReadinessKind::Ready);
     save_and_verify_ok(&mut w, n);
     let b = fs::read(p).unwrap();

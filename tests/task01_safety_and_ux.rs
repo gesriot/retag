@@ -9,6 +9,7 @@
 //!   13/12 autonumber error, full-clear cancel, partial save + close blocked, Unchanged -> close/remove)
 
 mod common;
+use common::form::{FormError, FormField, FormTestExt};
 
 use common::*;
 use retag::fs_macos::*;
@@ -109,7 +110,7 @@ fn t8_finderinfo_resourcefork_live_finder_tag_and_post_replace_rollback() {
     set_xattr_checked(&p, "com.apple.metadata:_kMDItemUserTags", b"tag-v2-live");
 
     // Edit and save -> MUST succeed AND preserve live updated Finder tag + FinderInfo + ResourceFork + ACL + crtime!
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("Updated".into()));
+    ws.type_field(id, FormField::Title, "Updated");
     save_and_verify_ok(&mut ws, id);
 
     assert_eq!(get_xattr_checked(&p, "com.apple.FinderInfo"), finder_info);
@@ -215,7 +216,7 @@ fn late_symlink_hardlink_and_cover_no_materialize_guards() {
     let mut ws = Workspace::new();
     let id_hl = ws.add_files(&[p_hl.clone()]).added_ids[0];
     ws.build_snapshot_for_entry(id_hl, None).unwrap();
-    ws.edit_single_field(id_hl, |ed| ed.title = FieldEdit::Set("Changed".into()));
+    ws.type_field(id_hl, FormField::Title, "Changed");
     let alias = dir.path.join("hardlink_alias.mp3");
     std::fs::hard_link(&p_hl, &alias).unwrap();
     let plan_hl = ws.build_save_plan(&[id_hl], &HashSet::new());
@@ -230,7 +231,7 @@ fn late_symlink_hardlink_and_cover_no_materialize_guards() {
     let p_real = dir.write_file("real_other.mp3", &data);
     let id_sym = ws.add_files(&[p_sym.clone()]).added_ids[0];
     ws.build_snapshot_for_entry(id_sym, None).unwrap();
-    ws.edit_single_field(id_sym, |ed| ed.title = FieldEdit::Set("Changed".into()));
+    ws.type_field(id_sym, FormField::Title, "Changed");
     std::fs::remove_file(&p_sym).unwrap();
     std::os::unix::fs::symlink(&p_real, &p_sym).unwrap();
     let plan_sym = ws.build_save_plan(&[id_sym], &HashSet::new());
@@ -289,13 +290,13 @@ fn generation_races_frozen_plan_invalidation_and_draft_version_safety() {
     assert!(ws.entry(id).unwrap().snapshot.is_some());
 
     // Clear title -> becomes P0 full-clear plan
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Clear);
+    ws.type_field(id, FormField::Title, "");
     let frozen = ws.freeze_save_plan(&[id], &HashSet::new());
     assert_eq!(frozen.plan.full_clear_ids, vec![id]);
     assert!(ws.verify_frozen_plan_current(&frozen).is_ok());
 
     // Any edit invalidates the frozen plan (e.g. one-time full-clear confirmation)!
-    ws.edit_single_field(id, |ed| ed.album = FieldEdit::Set("Now Not Empty".into()));
+    ws.type_field(id, FormField::Album, "Now Not Empty");
     assert!(
         ws.verify_frozen_plan_current(&frozen).is_err(),
         "frozen plan must become invalid after draft edit"
@@ -308,7 +309,10 @@ fn generation_races_frozen_plan_invalidation_and_draft_version_safety() {
         .expect("prepare_save_job");
     assert!(ws.is_saving(id));
     let draft_before = ws.entry(id).unwrap().draft_version;
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("BlockedDuringSave".into()));
+    assert_eq!(
+        ws.type_slot(&[id], FormField::Title, 0, "BlockedDuringSave"),
+        Err(FormError::Saving)
+    );
     assert_eq!(
         ws.entry(id).unwrap().draft_version,
         draft_before,
@@ -346,7 +350,7 @@ fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw()
     let mut ws = Workspace::new();
     let id = ws.add_files(&[p_mv.clone()]).added_ids[0];
     ws.build_snapshot_for_entry(id, None).unwrap();
-    ws.edit_single_field(id, |ed| ed.artists = FieldEdit::Set(vec!["Artist".into()]));
+    ws.type_artist(id, "Artist");
     save_and_verify_ok(&mut ws, id);
 
     let mut f_mv = std::fs::File::open(&p_mv).unwrap();
@@ -577,9 +581,7 @@ fn t9_mandatory_scenarios() {
     for &id in &ids {
         ws.build_snapshot_for_entry(id, None).unwrap();
     }
-    let mut batch = BatchEditRequest::default();
-    batch.album = BatchFieldAction::Replace("Album 100".into());
-    ws.apply_batch_edit(&ids, &batch);
+    ws.replace_batch_field(&ids, FormField::Album, "Album 100");
     ws.apply_autonumber(
         &ids,
         &AutonumberOptions {
@@ -604,11 +606,9 @@ fn t9_mandatory_scenarios() {
 
     // Scenario B1: 95 ready + 5 manual input errors ("202я") -> per T10 spec, manual input errors
     // do NOT open Summary by themselves; saving writes 95, skips 5, keeps 5 drafts, and blocks close!
-    let mut b2 = BatchEditRequest::default();
-    b2.album = BatchFieldAction::Replace("Album 95".into());
-    ws.apply_batch_edit(&ids, &b2);
+    ws.replace_batch_field(&ids, FormField::Album, "Album 95");
     for &bad_id in &ids[95..100] {
-        ws.edit_single_field(bad_id, |ed| ed.year = FieldEdit::Set("202я".into()));
+        ws.type_field(bad_id, FormField::Year, "202я");
     }
     let plan95 = ws.build_save_plan(&ids, &HashSet::new());
     assert!(
@@ -646,9 +646,7 @@ fn t9_mandatory_scenarios() {
     }
     let mut mix95_5: Vec<u64> = ids[0..95].to_vec();
     mix95_5.extend_from_slice(&amb_ids);
-    let mut b3 = BatchEditRequest::default();
-    b3.album = BatchFieldAction::Replace("Album Mix".into());
-    ws.apply_batch_edit(&ids[0..95], &b3);
+    ws.replace_batch_field(&ids[0..95], FormField::Album, "Album Mix");
     let plan_mix = ws.build_save_plan(&mix95_5, &HashSet::new());
     assert!(
         plan_mix.requires_summary,
@@ -661,12 +659,10 @@ fn t9_mandatory_scenarios() {
     assert_eq!(rep_mix.skipped.len(), 5);
 
     // Scenario C: Invalid 13/12 track error on 1 file doesn't block saving valid sibling
-    ws.edit_single_field(ids[95], |ed| {
-        ed.year = FieldEdit::Clear;
-        ed.track = FieldEdit::Set("13/12".into());
-    });
+    ws.type_field(ids[95], FormField::Year, "");
+    ws.type_field(ids[95], FormField::Track, "13/12");
     assert_eq!(ws.entry(ids[95]).unwrap().readiness(), ReadinessKind::InputError);
-    ws.edit_single_field(ids[96], |ed| ed.year = FieldEdit::Set("2025".into()));
+    ws.type_field(ids[96], FormField::Year, "2025");
     let plan_c = ws.build_save_plan(&[ids[95], ids[96]], &HashSet::new());
     let rep_c = ws.execute_save_plan(&plan_c, None);
     assert_eq!(rep_c.saved.len(), 1);
@@ -686,11 +682,9 @@ fn t9_mandatory_scenarios() {
 
     // Scenario E: Full-clear cancel preserves drafts!
     let id_fc = ids[0];
-    ws.edit_single_field(id_fc, |ed| {
-        ed.title = FieldEdit::Clear;
-        ed.album = FieldEdit::Clear;
-        ed.track = FieldEdit::Clear;
-    });
+    ws.type_field(id_fc, FormField::Title, "");
+    ws.type_field(id_fc, FormField::Album, "");
+    ws.type_field(id_fc, FormField::Track, "");
     let frozen_fc = ws.freeze_save_plan(&[id_fc], &HashSet::new());
     assert_eq!(frozen_fc.plan.full_clear_ids, vec![id_fc]);
     // Cancelling full clear (do NOT execute plan) leaves draft intact and writes nothing!

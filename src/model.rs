@@ -1273,8 +1273,7 @@ pub struct FileEntry {
 
 impl FileEntry {
     pub fn scalar_source_has_line_breaks(&self, key: &str) -> bool {
-        self.scanned.as_ref().and_then(|scan| crate::analyzer::original_scalar_input(scan, key))
-            .is_some_and(|text| text.contains(['\r', '\n']))
+        self.scanned.as_ref().is_some_and(|scan| crate::analyzer::scalar_source_has_line_breaks(scan, key))
     }
 
     pub fn review_token(&self, fingerprint: &str) -> String {

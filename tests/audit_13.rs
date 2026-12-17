@@ -1,9 +1,10 @@
 //! Аудит 13. Все пробы создают собственные временные файлы через tests/common.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 fn old(k: &str, v: &str, flags: u8) -> Vec<u8> {
@@ -63,10 +64,7 @@ fn check_date(w: &mut Workspace, n: u64, p: &Path, expected: &str) {
     assert_eq!(b.windows(4).filter(|s| *s == b"TDRC").count(), 1);
 }
 fn year(w: &mut Workspace, n: u64, y: &str) {
-    w.edit_single_field(n, |e| {
-        e.year = FieldEdit::Set(y.into());
-        e.year_keep_only = false
-    })
+    w.type_field(n, FormField::Year, y);
 }
 
 fn single24(f: Vec<Vec<u8>>) -> Vec<u8> {
@@ -282,7 +280,7 @@ fn tipl_true_unicode_copies_control() {
             .is_empty()
     );
     // Exercise the writer deliberately. NFC equivalence alone need not rewrite an unchanged P4 file.
-    w.edit_single_field(n, |edits| edits.album = FieldEdit::Set("Updated".into()));
+    w.type_field(n, FormField::Album, "Updated");
     save_and_verify_ok(&mut w, n);
     let b = fs::read(p).unwrap();
     assert!(has(&b, &new("TALB", "Updated")));
@@ -327,13 +325,8 @@ fn date_choice(src: Vec<u8>, index: usize, batch: bool, with_time: bool) {
         Some(before)
     );
     if batch {
-        w.apply_batch_edit(
-            &[n],
-            &BatchEditRequest {
-                year: BatchFieldAction::Replace("2024".into()),
-                ..Default::default()
-            },
-        );
+        let other = w.add_files(&[d.write_file("date-other.mp3", &src)]).added_ids[0];
+        w.replace_batch_field(&[n, other], FormField::Year, "2024");
     } else {
         year(&mut w, n, "2024")
     }
@@ -448,7 +441,7 @@ fn outside(album: &str, k: &str, flag: u8) -> Vec<u8> {
 fn reload(k: &str, discard: bool, twice: bool, flag: u8) {
     let d = TempTestDir::new("a13-reload");
     let (p, mut w, n) = write_and_add_one(&d, "reload.mp3", &outside("Keep", k, 0));
-    w.edit_single_field(n, |e| e.title = FieldEdit::Set("User".into()));
+    w.type_field(n, FormField::Title, "User");
     let token = w.entry(n).unwrap().slash_split_review_token(k).unwrap();
     w.apply_reviewed_slash_split(n, k, &token).unwrap();
     let external = outside("New Album", k, flag);
@@ -561,7 +554,7 @@ fn dropping_a_pair_from_the_prepared_output_does_not_replace_the_file() {
     let d = TempTestDir::new("a13-plan");
     let src = people("TIPL", false, false, false, true);
     let (p, mut w, n) = write_and_add_one(&d, "pairs.mp3", &src);
-    w.edit_single_field(n, |e| e.title = FieldEdit::Set("Draft".into()));
+    w.type_field(n, FormField::Title, "Draft");
     w.set_encoding_for_file(n, None, LegacyEncoding::Latin1);
     let before = stamp(&p);
     let mut job = w.prepare_save_job(n, None).unwrap();

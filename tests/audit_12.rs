@@ -2,10 +2,11 @@
 //! Все данные создаются внутри временных каталогов без обращения к dist.
 use retag::encoding::LegacyEncoding;
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 fn old(k: &str, v: &str, flags: u8) -> Vec<u8> {
@@ -81,10 +82,7 @@ fn check_date(w: &mut Workspace, n: u64, p: &Path, expected: &str) {
     assert_eq!(b.windows(4).filter(|s| *s == b"TDRC").count(), 1);
 }
 fn year(w: &mut Workspace, n: u64, y: &str) {
-    w.edit_single_field(n, |e| {
-        e.year = FieldEdit::Set(y.into());
-        e.year_keep_only = false
-    })
+    w.type_field(n, FormField::Year, y);
 }
 
 fn single24(f: Vec<Vec<u8>>) -> Vec<u8> {
@@ -99,15 +97,6 @@ fn flagged(flags: u8, tail: bool) -> Vec<u8> {
         b.extend(v1(b"2020"));
     }
     b
-}
-fn batch_year(w: &mut Workspace, n: u64) {
-    w.apply_batch_edit(
-        &[n],
-        &BatchEditRequest {
-            year: BatchFieldAction::Replace("2024".into()),
-            ..Default::default()
-        },
-    );
 }
 fn must_skip(w: &mut Workspace, n: u64, p: &Path, src: &[u8]) {
     let state = ready(w, n);
@@ -138,7 +127,8 @@ fn restricted(flag: u8, tail: bool, batch: bool) {
     let src = flagged(flag, tail);
     let (p, mut w, n) = write_and_add_one(&d, "flag.mp3", &src);
     if batch {
-        batch_year(&mut w, n)
+        let other = w.add_files(&[d.write_file("flag-other.mp3", &src)]).added_ids[0];
+        w.replace_batch_field(&[n, other], FormField::Year, "2024");
     } else {
         year(&mut w, n, "2024")
     }
@@ -197,7 +187,8 @@ fn repair(src: Vec<u8>, batch: bool, expected: &str) {
     let (p, mut w, n) = write_and_add_one(&d, "fix.mp3", &src);
     assert_eq!(ready(&w, n), ReadinessKind::NeedsDecision);
     if batch {
-        batch_year(&mut w, n)
+        let other = w.add_files(&[d.write_file("flag-other.mp3", &src)]).added_ids[0];
+        w.replace_batch_field(&[n, other], FormField::Year, "2024");
     } else {
         year(&mut w, n, "2024")
     }
@@ -291,7 +282,7 @@ fn reenter_same_year(flag: u8, tail: bool) {
     let d = TempTestDir::new("a12-reenter");
     let src = flagged(flag, tail);
     let (p, mut w, n) = write_and_add_one(&d, "date.mp3", &src);
-    w.edit_single_field(n, |e| e.album = FieldEdit::Set("Updated".into()));
+    w.type_field(n, FormField::Album, "Updated");
     assert_eq!(ready(&w, n), ReadinessKind::NeedsDecision);
     year(&mut w, n, "2020");
     must_skip(&mut w, n, &p, &src);
@@ -310,13 +301,8 @@ fn identical_year_after_batch_input() {
     let src = flagged(0x40, true);
     let (p, mut w, n) = write_and_add_one(&d, "date.mp3", &src);
     assert_eq!(ready(&w, n), ReadinessKind::NeedsDecision);
-    w.apply_batch_edit(
-        &[n],
-        &BatchEditRequest {
-            year: BatchFieldAction::Replace("2020".into()),
-            ..Default::default()
-        },
-    );
+    let other = w.add_files(&[d.write_file("date-other.mp3", &src)]).added_ids[0];
+    w.type_slot(&[n, other], FormField::Year, 0, "2020").unwrap();
     must_skip(&mut w, n, &p, &src);
 }
 
@@ -498,7 +484,7 @@ fn v1_does_not_block_valid_unicode_control() {
 fn replaced_title_control() {
     let d = TempTestDir::new("a12-replace");
     let (p, mut w, n) = write_and_add_one(&d, "t.mp3", &similar("TIT2", true, false));
-    w.edit_single_field(n, |e| e.title = FieldEdit::Set("Edited".into()));
+    w.type_field(n, FormField::Title, "Edited");
     save_and_verify_ok(&mut w, n);
     assert!(has(&fs::read(p).unwrap(), &new("TIT2", "Edited")));
 }

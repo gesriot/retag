@@ -3,6 +3,7 @@
 //! and T10 (3-axis state machine & unified save plan).
 
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::model::*;
@@ -76,7 +77,7 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
     // LIVE attributes must be preserved!
     set_xattr("user.retag.live_update", b"added-after-open");
 
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("After".into()));
+    ws.type_field(id, FormField::Title, "After");
     save_and_verify_ok(&mut ws, id);
 
     // Verify ALL attributes survived!
@@ -117,7 +118,7 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
         .unwrap();
     assert!(deny_status.success());
     let bytes_before_fail = read_file_bytes(&p);
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("Should Fail".into()));
+    ws.type_field(id, FormField::Title, "Should Fail");
     let fail_plan = ws.build_save_plan(&[id], &HashSet::new());
     let fail_rep = ws.execute_save_plan(&fail_plan, None);
     assert_eq!(fail_rep.errors.len(), 1);
@@ -216,7 +217,7 @@ fn t8_symlink_and_hardlink_rejected_including_late_hardlink_before_save() {
     let mut ws2 = Workspace::new();
     let h1_id = ws2.add_files(&[h1.clone()]).added_ids[0];
     ws2.build_snapshot_for_entry(h1_id, None).unwrap();
-    ws2.edit_single_field(h1_id, |ed| ed.title = FieldEdit::Set("Changed".into()));
+    ws2.type_field(h1_id, FormField::Title, "Changed");
 
     let h2 = dir.path.join("hard2.mp3");
     std::fs::hard_link(&h1, &h2).unwrap();
@@ -247,9 +248,7 @@ fn t8_t9_external_modification_and_both_reload_modes() {
     let (p, mut ws, id) = write_and_add_one(&dir, "ext.mp3", &orig);
 
     // User edits Title and runs autonumbering (sets track to "05")
-    ws.edit_single_field(id, |ed| {
-        ed.title = FieldEdit::Set("My Edited Title".into());
-    });
+    ws.type_field(id, FormField::Title, "My Edited Title");
     ws.apply_autonumber(
         &[id],
         &AutonumberOptions {
@@ -296,7 +295,7 @@ fn t8_t9_external_modification_and_both_reload_modes() {
     save_and_verify_ok(&mut ws, id);
 
     // Mode 2: "Перечитать и отбросить мои правки"
-    ws.edit_single_field(id, |ed| ed.album = FieldEdit::Set("Temp Draft".into()));
+    ws.type_field(id, FormField::Album, "Temp Draft");
     ws.reload_discard_edits(id).unwrap();
     assert_eq!(ws.entry(id).unwrap().analysis.as_ref().unwrap().album.as_deref(), Some("External Album"));
     assert!(!ws.entry(id).unwrap().has_unsaved_changes());
@@ -339,18 +338,12 @@ fn t9_limit_1000_atomic_and_dedup_and_folder_scan_and_sorting_and_autonumber() {
     let id0 = ws.entries[0].id;
     let id1 = ws.entries[1].id;
     let id2 = ws.entries[2].id;
-    ws.edit_single_field(id0, |ed| {
-        ed.track = FieldEdit::Set("10".into());
-        ed.disc = FieldEdit::Set("2".into());
-    });
-    ws.edit_single_field(id1, |ed| {
-        ed.track = FieldEdit::Set("2".into());
-        ed.disc = FieldEdit::Set("1".into());
-    });
-    ws.edit_single_field(id2, |ed| {
-        ed.track = FieldEdit::Set("02".into());
-        ed.disc = FieldEdit::Clear;
-    });
+    ws.type_field(id0, FormField::Track, "10");
+    ws.type_field(id0, FormField::Disc, "2");
+    ws.type_field(id1, FormField::Track, "2");
+    ws.type_field(id1, FormField::Disc, "1");
+    ws.type_field(id2, FormField::Track, "02");
+    ws.type_field(id2, FormField::Disc, "");
 
     ws.sort_by(SortColumn::Track, true);
     // 2 and 02 keep their relative order (id1 then id2), and 10 comes AFTER both!
@@ -416,7 +409,7 @@ fn t9_limit_990_plus_11_cancels_atomically_and_990_plus_10_plus_dups_succeeds() 
     assert_eq!(r990.added_ids.len(), 990);
     // Add draft to first file to verify drafts survive cancelled batch!
     let first_id = r990.added_ids[0];
-    ws.edit_single_field(first_id, |ed| ed.title = FieldEdit::Set("Preserved Draft".into()));
+    ws.type_field(first_id, FormField::Title, "Preserved Draft");
 
     // Try adding 11 new files -> 990 + 11 = 1001 > 1000 -> ENTIRE batch cancelled!
     let r_over = ws.add_files(&paths_11);
@@ -512,9 +505,9 @@ fn t9_100_file_typical_group_and_clean_group_and_mixed_rules_and_inspector() {
     let cids = ws_c.add_files(&clean_paths).added_ids;
     for &id in &cids {
         ws_c.build_snapshot_for_entry(id, None).unwrap();
-        ws_c.edit_single_field(id, |ed| ed.album = FieldEdit::Set("New Album".into()));
+        ws_c.type_field(id, FormField::Album, "New Album");
     }
-    ws_c.edit_single_field(cids[9], |ed| ed.track = FieldEdit::Set("13/12".into()));
+    ws_c.type_field(cids[9], FormField::Track, "13/12");
     let cplan = ws_c.build_save_plan(&cids, &HashSet::new());
     assert!(!cplan.requires_summary); // InputError does NOT open summary!
     assert_eq!(cplan.ready_to_write_ids.len(), 9);

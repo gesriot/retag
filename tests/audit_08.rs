@@ -1,8 +1,9 @@
 //! Независимый аудит 08. Исходники полностью синтетические.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
-    model::{FieldEdit, ReadinessKind},
+    model::ReadinessKind,
     tags::{apev2::build_apev2_tag, lyrics3::build_lyrics3v2},
     workspace::Workspace,
 };
@@ -38,7 +39,7 @@ fn check_residue(start: usize, content: &[u8], track: bool, edit: bool) {
     let (p, mut w, id) = write_and_add_one(&dir, "suffix.mp3", &orig);
     let before = stamp(&p);
     if edit {
-        w.edit_single_field(id, |e| e.album = FieldEdit::Set("New album".into()));
+        w.type_field(id, FormField::Album, "New album");
     }
     let e = w.entry(id).unwrap();
     let state = e.readiness();
@@ -142,7 +143,7 @@ fn check_tail(tail: Vec<u8>, kind: &str, edit: bool) {
     let (p, mut w, id) = write_and_add_one(&dir, "overlap.mp3", &orig);
     let before = stamp(&p);
     if edit {
-        w.edit_single_field(id, |e| e.album = FieldEdit::Set("Draft".into()));
+        w.type_field(id, FormField::Album, "Draft");
     }
     let e = w.entry(id).unwrap();
     let scan = e.scanned.as_ref().unwrap();
@@ -259,7 +260,7 @@ fn swapped_tail(block: fn(&[u8]) -> Vec<u8>) {
     let dir = TempTestDir::new("changed-tail");
     let original = song(block(b"Old data"));
     let (p, mut w, id) = write_and_add_one(&dir, "swap.mp3", &original);
-    w.edit_single_field(id, |e| e.album = FieldEdit::Set("Keep".into()));
+    w.type_field(id, FormField::Album, "Keep");
     let first = issue(&w, id);
     w.set_extra_included(id, &first, false);
     let old = w.build_save_plan(&[id], &Default::default());

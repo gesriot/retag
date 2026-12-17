@@ -1,9 +1,10 @@
 //! Аудит 11. Ограничения при разделении и выбор даты. Файлы только во временной папке.
 mod common;
+use common::form::{FieldMode, FormField, FormTestExt};
 use common::*;
 use retag::{
     model::{FieldEdit, ReadinessKind},
-    workspace::{BatchEditRequest, BatchFieldAction, Workspace},
+    workspace::Workspace,
 };
 use std::{fs, os::unix::fs::MetadataExt, path::Path};
 fn old(k: &str, v: &str, flags: u8) -> Vec<u8> {
@@ -175,10 +176,7 @@ fn multi() -> Vec<u8> {
     ])
 }
 fn year(w: &mut Workspace, n: u64, y: &str) {
-    w.edit_single_field(n, |e| {
-        e.year = FieldEdit::Set(y.into());
-        e.year_keep_only = false
-    })
+    w.type_field(n, FormField::Year, y);
 }
 #[test]
 fn manual_year_remains_visible_while_date_is_pending() {
@@ -217,13 +215,8 @@ fn manual_replaces_year(batch: bool) {
     let d = TempTestDir::new("a11-date");
     let (p, mut w, n) = write_and_add_one(&d, "year.mp3", &multi());
     if batch {
-        w.apply_batch_edit(
-            &[n],
-            &BatchEditRequest {
-                year: BatchFieldAction::Replace("2024".into()),
-                ..Default::default()
-            },
-        )
+        let other = w.add_files(&[d.write_file("year-other.mp3", &multi())]).added_ids[0];
+        w.replace_batch_field(&[n, other], FormField::Year, "2024");
     } else {
         year(&mut w, n, "2024")
     }
@@ -273,7 +266,8 @@ fn no_edits_still_need_both_components_control() {
 fn clear_all_components_control() {
     let d = TempTestDir::new("a11-clear");
     let (p, mut w, n) = write_and_add_one(&d, "year.mp3", &multi());
-    w.edit_single_field(n, |e| e.year = FieldEdit::Clear);
+    let other = w.add_files(&[d.write_file("other.mp3", &multi())]).added_ids[0];
+    w.set_mode(&[n, other], FormField::Year, FieldMode::Clear);
     save_and_verify_ok(&mut w, n);
     assert_eq!(
         fs::read(p).unwrap(),
@@ -412,7 +406,7 @@ fn restricted_split_injected_into_prepared_plan_is_rejected_without_discarding_d
         let issue_id = issue.id.clone();
         let review_token = e.extra_review_token(issue);
         assert!(w.set_reviewed_extra_included(id, &issue_id, &review_token, false));
-        w.edit_single_field(id, |edits| edits.album = FieldEdit::Set("Draft".into()));
+        w.type_field(id, FormField::Album, "Draft");
         for strip_flags in [false, true] {
             let mut forged = w.prepare_save_job(id, None).unwrap();
             forged.out_frames.push(OutputFrame::Text {

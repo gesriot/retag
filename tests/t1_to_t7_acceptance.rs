@@ -3,6 +3,7 @@
 //! SEEK/ASPI/SIGN, APEv2, Lyrics3, P0/P4 profiles, and preserved-region integrity.
 
 mod common;
+use common::form::{FieldMode, FormField, FormTestExt};
 
 use common::*;
 use retag::encoding::{LegacyEncoding, sha256_hex};
@@ -162,10 +163,8 @@ fn t9_manual_edit_and_clear_priority_over_old_tags_and_encoding_changes() {
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
     // Manually set Title & manually clear Album -> resolves Title's encoding issue and Album never returns!
-    ws.edit_single_field(id, |ed| {
-        ed.title = FieldEdit::Set("Новое название".into());
-        ed.album = FieldEdit::Clear;
-    });
+    ws.type_field(id, FormField::Title, "Новое название");
+    ws.type_field(id, FormField::Album, "");
     let e = ws.entry(id).unwrap();
     assert_eq!(e.readiness(), ReadinessKind::Ready);
     assert_eq!(e.analysis.as_ref().unwrap().title.as_deref(), Some("Новое название"));
@@ -200,16 +199,12 @@ fn t9_dates_tyer_tdat_time_leap_year_and_keep_year_only() {
     assert_eq!(an.full_date_display.as_deref(), Some("2020-02-29T13:45"));
 
     // Change year to 2021 -> impossible calendar date (2021-02-29) -> InputError with can_keep_year_only!
-    ws.edit_single_field(id, |ed| {
-        ed.year = FieldEdit::Set("2021".into());
-    });
+    ws.type_field(id, FormField::Year, "2021");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::InputError);
     assert!(ws.entry(id).unwrap().analysis.as_ref().unwrap().input_errors[0].can_keep_year_only);
 
     // Explicit "Оставить только год" -> valid "2021"!
-    ws.edit_single_field(id, |ed| {
-        ed.year_keep_only = true;
-    });
+    ws.keep_year_only(id);
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     assert_eq!(
         ws.entry(id).unwrap().analysis.as_ref().unwrap().effective_date.as_ref().unwrap().raw,
@@ -217,10 +212,7 @@ fn t9_dates_tyer_tdat_time_leap_year_and_keep_year_only() {
     );
 
     // Undo year edit -> save unmodified combined 2020-02-29T13:45
-    ws.edit_single_field(id, |ed| {
-        ed.year = FieldEdit::Unchanged;
-        ed.year_keep_only = false;
-    });
+    ws.set_mode(&[id], FormField::Year, FieldMode::Keep);
     save_and_verify_ok(&mut ws, id);
     let scanned = scan_mp3_file(&mut Cursor::new(read_file_bytes(&p))).unwrap();
     let tdrc = scanned.id3v2_blocks[0]
@@ -343,7 +335,7 @@ fn t9_pictures_back_only_booklet_replace_front_and_constraints() {
 
     // Add a new front cover -> since "Front cover" is taken by leaflet, gets "Front cover (2)"!
     let new_pic = make_new_picture(jpg.clone(), Some("cover.jpg".into())).unwrap();
-    ws.edit_single_field(id, |ed| ed.front_cover = FieldEdit::Set(new_pic));
+    ws.set_front_cover(&[id], new_pic);
     save_and_verify_ok(&mut ws, id);
 
     let an2 = ws.entry(id).unwrap().analysis.as_ref().unwrap();
@@ -483,11 +475,11 @@ fn t9_seek_aspi_sign_untouched_in_unchanged_p4_but_blocked_on_rebuild_and_mcdi_t
     assert!(ws.entry(id).unwrap().analysis.as_ref().unwrap().is_already_compliant_unchanged);
 
     // Edit title -> rebuild triggered -> ASPI now requires explicit decision!
-    ws.edit_single_field(id, |ed| ed.title = FieldEdit::Set("Edited".into()));
+    ws.type_field(id, FormField::Title, "Edited");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
     // Clear TRCK while MCDI is included -> MCDI dependency violation!
-    ws.edit_single_field(id, |ed| ed.track = FieldEdit::Clear);
+    ws.type_field(id, FormField::Track, "");
     let decs = &ws.entry(id).unwrap().analysis.as_ref().unwrap().decisions;
     assert!(decs.iter().any(|d| d.id == "dep:mcdi_trck"));
 }
@@ -624,7 +616,7 @@ fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
     let mut d_clr = make_v24_tag(&[make_v24_frame("TIT2", [0, 0], &text_payload_utf8("ClearMe"))], false, false, false, 0);
     d_clr.extend_from_slice(&sample_mp3_audio());
     let (p_clr, mut ws_clr, id_clr) = write_and_add_one(&dir, "clear_all.mp3", &d_clr);
-    ws_clr.edit_single_field(id_clr, |ed| ed.title = FieldEdit::Clear);
+    ws_clr.type_field(id_clr, FormField::Title, "");
     let plan_clr = ws_clr.build_save_plan(&[id_clr], &HashSet::new());
     assert_eq!(plan_clr.full_clear_ids, vec![id_clr]);
     save_and_verify_ok(&mut ws_clr, id_clr);

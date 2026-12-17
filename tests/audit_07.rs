@@ -1,8 +1,9 @@
 //! Аудит 07. Только синтетические MP3 в отдельном временном каталоге.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::{
-    model::{FieldEdit, ReadinessKind},
+    model::ReadinessKind,
     tags::{apev2::build_apev2_tag, id3v2::encode_synchsafe, scan_mp3_file},
     workspace::{AutonumberOptions, Workspace},
 };
@@ -34,7 +35,7 @@ fn protect(orig: Vec<u8>, edit: bool, ambiguous: bool) {
     let (p, mut w, n) = write_and_add_one(&d, "test.mp3", &orig);
     let mtime = fs::metadata(&p).unwrap().modified().unwrap();
     if edit {
-        w.edit_single_field(n, |e| e.album = FieldEdit::Set("Album".into()));
+        w.type_field(n, FormField::Album, "Album");
     }
     let state = w.entry(n).unwrap().readiness();
     let plan = w.build_save_plan(&[n], &Default::default());

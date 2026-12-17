@@ -9,6 +9,7 @@
 //! - Streaming LogicalPayload pagination across 64 KiB chunk boundary with FF 00 00 + DLI
 
 mod common;
+use common::form::{FieldMode, FormField, FormTestExt};
 
 use common::*;
 use retag::fs_macos::FsRestriction;
@@ -53,20 +54,15 @@ fn batch_empty_replace_preserves_all_four_fields_and_explicit_clear_works() {
     );
     let ids = ws.add_files(&[p1, p2]).added_ids;
 
-    // Empty / whitespace Replace across ALL 4 batch fields MUST fail with explanation and preserve individual values!
-    let err = ws
-        .apply_batch_edit_checked(
-            &ids,
-            &BatchEditRequest {
-                album: BatchFieldAction::Replace("".into()),
-                year: BatchFieldAction::Replace("   ".into()),
-                disc: BatchFieldAction::Replace("\t".into()),
-                artists: BatchFieldAction::Replace(vec!["".into(), "  ".into()]),
-                front_cover: BatchFieldAction::Keep,
-            },
-        )
-        .expect_err("empty Replace must return Err");
-    assert!(err.contains("Очистить"), "error must mention Очистить: {err}");
+    // A blank explicit replacement warns for every field and preserves individual values.
+    for (field, text) in [(FormField::Album, ""), (FormField::Year, "   "), (FormField::Disc, "\t")] {
+        let view = ws.replace_batch_field(&ids, field, text);
+        let warning = common::form::field(&view, field).warning.as_deref().unwrap();
+        assert!(warning.contains("Очистить"), "warning must mention Очистить: {warning}");
+    }
+    let view = ws.replace_batch_artists(&ids, &["", "  "]);
+    let warning = common::form::field(&view, FormField::Artists).warning.as_deref().unwrap();
+    assert!(warning.contains("Очистить"), "warning must mention Очистить: {warning}");
 
     let a1 = ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap();
     let a2 = ws.entry(ids[1]).unwrap().analysis.as_ref().unwrap();
@@ -80,28 +76,14 @@ fn batch_empty_replace_preserves_all_four_fields_and_explicit_clear_works() {
     assert_eq!(a2.artists, vec!["Art2"]);
 
     // Artist Replace with one valid + one extra blank row keeps only non-empty artists cleanly!
-    ws.apply_batch_edit_checked(
-        &ids,
-        &BatchEditRequest {
-            artists: BatchFieldAction::Replace(vec!["Лена".into(), "   ".into()]),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    ws.replace_batch_artists(&ids, &["Лена", "   "]);
     assert_eq!(
         ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap().artists,
         vec!["Лена"]
     );
 
     // Explicit Clear still clears properly!
-    ws.apply_batch_edit_checked(
-        &ids,
-        &BatchEditRequest {
-            album: BatchFieldAction::Clear,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    ws.set_mode(&ids, FormField::Album, FieldMode::Clear);
     assert_eq!(ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap().album, None);
 }
 
@@ -208,8 +190,8 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
     let ids = ws.add_files(&[p1, p2, p3]).added_ids;
 
     // 1. P0 plan WITHOUT snapshot must be rejected by verify_frozen_plan_current!
-    ws.edit_single_field(ids[0], |e| e.title = FieldEdit::Clear);
-    ws.edit_single_field(ids[1], |e| e.title = FieldEdit::Clear);
+    ws.type_field(ids[0], FormField::Title, "");
+    ws.type_field(ids[1], FormField::Title, "");
     let frozen_no_snap = ws.freeze_save_plan(&[ids[0], ids[1]], &HashSet::new());
     assert_eq!(frozen_no_snap.plan.full_clear_ids.len(), 2);
     assert!(
@@ -224,7 +206,7 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
     let frozen_ok = ws.freeze_save_plan(&[ids[0], ids[1]], &HashSet::new());
     assert!(ws.verify_frozen_plan_current(&frozen_ok).is_ok());
 
-    ws.edit_single_field(ids[1], |e| e.title = FieldEdit::Set("KeepB".into()));
+    ws.type_field(ids[1], FormField::Title, "KeepB");
     assert!(
         ws.verify_frozen_plan_current(&frozen_ok).is_err(),
         "shrunk P0 group must invalidate frozen confirmation!"
@@ -308,7 +290,7 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
     );
 
     let new_pic = make_new_picture(jpg2.clone(), Some("new.jpg".into())).unwrap();
-    ws2.edit_single_field(id_ro, |e| e.front_cover = FieldEdit::Set(new_pic));
+    ws2.set_front_cover(&[id_ro], new_pic);
     ws2.edit_extra_item(
         id_ro,
         "TCON",

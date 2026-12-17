@@ -1,4 +1,5 @@
 mod common;
+use common::form::{FormField, FormTestExt};
 
 use common::*;
 use retag::{
@@ -177,7 +178,7 @@ fn selected_dates_and_track_totals_survive_partial_edits() {
     let (path, mut w, id) = write_and_add_one(&dir, "parts.mp3", &sources(&first, &second));
     choose(&mut w, id, "TRCK", 1);
     choose(&mut w, id, "TDRC", 1);
-    w.edit_single_field(id, |edit| edit.year = FieldEdit::Set("2023".into()));
+    w.type_field(id, FormField::Year, "2023");
     w.apply_autonumber(
         &[id],
         &AutonumberOptions {
@@ -205,7 +206,7 @@ fn provisional_priority_does_not_grant_permission_to_clear_protected_field() {
     let dir = TempTestDir::new("audit09-clear");
     let original = sources(&[a, album.clone()], &[b.clone()]);
     let (path, mut w, id) = write_and_add_one(&dir, "clear.mp3", &original);
-    w.edit_single_field(id, |edit| edit.title = FieldEdit::Clear);
+    w.type_field(id, FormField::Title, "");
     let entry = w.entry(id).unwrap();
     assert_eq!(entry.readiness(), ReadinessKind::NeedsDecision);
     let analysis = entry.analysis.as_ref().unwrap();
@@ -234,7 +235,7 @@ fn provisional_priority_does_not_grant_permission_to_clear_protected_field() {
             .as_deref(),
         Some("Beta")
     );
-    w.edit_single_field(id, |edit| edit.title = FieldEdit::Clear);
+    w.type_field(id, FormField::Title, "");
     choose(&mut w, id, "TIT2", 0);
     save_and_verify_ok(&mut w, id);
     assert_eq!(
@@ -265,7 +266,7 @@ fn roundtrip_codec_and_reload_reject_a_review_of_different_bytes() {
     assert_ne!(initial, confirmed);
     assert!(!w.set_reviewed_extra_included(id, &issue, &initial, false));
     assert!(w.set_reviewed_extra_included(id, &issue, &confirmed, false));
-    w.edit_single_field(id, |edit| edit.album = FieldEdit::Set("Draft".into()));
+    w.type_field(id, FormField::Album, "Draft");
     assert_eq!(w.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     let stale_plan = w.build_save_plan(&[id], &Default::default());
 

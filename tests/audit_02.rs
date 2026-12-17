@@ -1,9 +1,10 @@
 //! Проверки второго аудита. Используются только синтетические файлы.
 //! В проекте этот файл предназначен для tests/audit_02.rs.
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::model::{ExtraEditValue, FieldEdit, ReadinessKind};
-use retag::workspace::{BatchEditRequest, BatchFieldAction, Workspace};
+use retag::workspace::Workspace;
 use std::{fs, sync::atomic::AtomicBool};
 
 fn frame(id: &str, text: &str) -> Vec<u8> {
@@ -24,11 +25,11 @@ fn song(frames: &[Vec<u8>]) -> Vec<u8> {
 fn reload_must_not_drop_newer_draft() {
     let dir = TempTestDir::new("audit02-late-draft");
     let (path, mut ws, id) = write_and_add_one(&dir, "a.mp3", &song(&[frame("TIT2", "One")]));
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Discard me".into()));
+    ws.type_field(id, FormField::Album, "Discard me");
     // GUI перечитывает файл в фоновом потоке. Пока результат не пришёл,
     // пользователь добавил новую правку после решения отбросить старую.
     let read = Workspace::read_file_for_reload(&path);
-    ws.edit_single_field(id, |e| e.title = FieldEdit::Set("Newer".into()));
+    ws.type_field(id, FormField::Title, "Newer");
     let _ = ws.commit_reload_result(id, false, read);
     assert_eq!(
         ws.entry(id).unwrap().edits.title,
@@ -124,11 +125,7 @@ fn empty_batch_replace_is_not_clear() {
     for &id in &ids {
         ws.build_snapshot_for_entry(id, None).unwrap();
     }
-    let req = BatchEditRequest {
-        album: BatchFieldAction::Replace("  ".into()),
-        ..Default::default()
-    };
-    ws.apply_batch_edit(&ids, &req);
+    ws.replace_batch_field(&ids, FormField::Album, "  ");
     for &id in &ids {
         let e = ws.entry(id).unwrap();
         assert!(
@@ -142,7 +139,7 @@ fn empty_batch_replace_is_not_clear() {
 fn cancelled_operation_accounts_for_every_file() {
     let dir = TempTestDir::new("audit02-stop");
     let (_, mut ws, id) = write_and_add_one(&dir, "a.mp3", &song(&[frame("TIT2", "One")]));
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Draft".into()));
+    ws.type_field(id, FormField::Album, "Draft");
     let plan = ws.build_save_plan(&[id], &Default::default());
     let r = ws.execute_save_plan(&plan, Some(&AtomicBool::new(true)));
     assert!(r.cancelled && r.saved.is_empty() && ws.entry(id).unwrap().has_unsaved_changes());
@@ -158,10 +155,10 @@ fn stale_non_destructive_plan_cannot_clear_all_tags() {
     let dir = TempTestDir::new("audit02-plan");
     let initial = song(&[frame("TIT2", "One")]);
     let (path, mut ws, id) = write_and_add_one(&dir, "a.mp3", &initial);
-    ws.edit_single_field(id, |e| e.title = FieldEdit::Set("Two".into()));
+    ws.type_field(id, FormField::Title, "Two");
     let plan = ws.build_save_plan(&[id], &Default::default());
     assert!(plan.full_clear_ids.is_empty());
-    ws.edit_single_field(id, |e| e.title = FieldEdit::Clear);
+    ws.type_field(id, FormField::Title, "");
     assert_eq!(
         ws.build_save_plan(&[id], &Default::default())
             .full_clear_ids,
@@ -179,7 +176,7 @@ fn excluded_basic_tag_alter_frame_is_not_emitted() {
     let dir = TempTestDir::new("audit02-tagalter");
     let original = make_v24_frame("TIT2", [0x40, 0], &text_payload_utf8("Expires"));
     let (path, mut ws, id) = write_and_add_one(&dir, "a.mp3", &song(&[original]));
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("New".into()));
+    ws.type_field(id, FormField::Album, "New");
     assert_eq!(
         ws.entry(id).unwrap().readiness(),
         ReadinessKind::NeedsDecision
@@ -201,7 +198,7 @@ fn readonly_source_cannot_be_edited_by_toggling_exclusion() {
     let original = make_v24_frame("TIT2", [0x10, 0], &text_payload_utf8("Original"));
     let (path, mut ws, id) =
         write_and_add_one(&dir, "a.mp3", &song(&[original, frame("TALB", "Keep")]));
-    ws.edit_single_field(id, |e| e.title = FieldEdit::Set("Forbidden".into()));
+    ws.type_field(id, FormField::Title, "Forbidden");
     assert_eq!(
         ws.entry(id).unwrap().readiness(),
         ReadinessKind::NeedsDecision

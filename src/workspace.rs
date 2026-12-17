@@ -5,10 +5,10 @@
 
 use crate::analyzer::{
     analyze_and_plan, build_source_accounting_expectations, friendly_frame_name, picture_type_label,
-    lang_text_key, original_scalar_input, slash_source_encoding_id,
+    lang_text_key, slash_source_encoding_id,
 };
 use crate::encoding::{LegacyEncoding, bytes_to_hex, nfc_eq, sha256_hex};
-use crate::form::{FormField, FormState};
+use crate::form::FormState;
 use crate::fs_macos::{
     FileIdentity, FileSnapshot, FsRestriction, ReplaceError, ScanReportItem, check_file_allowed,
     compute_file_snapshot, has_mp3_extension, lstat_no_materialize, next_op_seq,
@@ -143,60 +143,6 @@ pub struct AutonumberRow {
     pub problem: Option<String>,
     #[serde(skip)]
     pending: Option<AutonumberTrackEdit>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum BatchFieldAction<T> {
-    Keep,
-    Replace(T),
-    Clear,
-}
-
-impl<T> Default for BatchFieldAction<T> {
-    fn default() -> Self {
-        BatchFieldAction::Keep
-    }
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BatchEditRequest {
-    pub album: BatchFieldAction<String>,
-    pub year: BatchFieldAction<String>,
-    pub artists: BatchFieldAction<Vec<String>>,
-    pub disc: BatchFieldAction<String>,
-    pub front_cover: BatchFieldAction<NewPictureData>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchArtistTarget {
-    pub id: u64,
-    pub token: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchArtistRowChange {
-    pub index: usize,
-    pub value: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct BatchArtistAddition {
-    pub id: String,
-    pub value: String,
-}
-
-impl FileEntry {
-    /// Bind the positions of the common form to this file's current TPE1 projection.
-    pub fn batch_artist_token(&self) -> Option<String> {
-        let analysis = self.analysis.as_ref()?;
-        let rows = analysis.list_views.get("TPE1")?;
-        let conflict = analysis.conflicts.iter().find(|c| c.frame_id == "TPE1")
-            .map(|c| (&c.fingerprint, c.chosen_index));
-        let fingerprint = sha256_hex(format!("{rows:?}:{:?}:{conflict:?}", analysis.artists).as_bytes());
-        Some(self.review_token(&fingerprint))
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1133,7 +1079,7 @@ impl Workspace {
         ids.iter().any(|&id| self.is_saving(id))
     }
 
-    /// Commit a user edit or decision, including the effects shared by the old and new forms.
+    /// Commit a user edit or decision, including the effects shared by form and review operations.
     pub(crate) fn change_draft<'a>(
         &mut self,
         id: u64,
@@ -1217,7 +1163,15 @@ impl Workspace {
         {
             let values = vec![text.clone()];
             match key {
-                "TPE1" => self.edit_single_field(id, |e| e.artists = FieldEdit::Set(values)),
+                "TPE1" => self.change_draft(id, |entry, effects| {
+                    let edit = FieldEdit::Set(values);
+                    if entry.edits.artists != edit {
+                        entry.edits.artists = edit;
+                        effects.reset(key, DraftReset::WholeList);
+                    }
+                    effects.clear_failed_operation();
+                    true
+                }),
                 "TCOM" => self.edit_extra_item(id, key, FieldEdit::Set(ExtraEditValue::Composers(values))),
                 "TCON" => self.edit_extra_item(id, key, FieldEdit::Set(ExtraEditValue::Genres(values))),
                 _ => unreachable!(),
@@ -1282,59 +1236,36 @@ impl Workspace {
         });
     }
 
-    pub fn edit_single_field(&mut self, id: u64, apply: impl FnOnce(&mut ManualEdits)) {
+    /// Preserve the year of the displayed date and discard its other components.
+    pub fn keep_year_only(&mut self, id: u64) {
         self.change_draft(id, |entry, effects| {
-            let before = entry.edits.clone();
-            apply(&mut entry.edits);
-            let edits = &mut entry.edits;
-            if edits.artists != before.artists {
-                effects.reset("TPE1", DraftReset::WholeList);
-            }
-            if edits.front_cover != before.front_cover {
-                effects.reset("APIC_FRONT", DraftReset::Basic);
-            }
-            if edits.track != before.track {
-                edits.auto_track = None;
-            }
-            let source = entry.scanned.as_ref().filter(|_| FormField::SCALARS.iter().any(|&field| {
-                field.has_edit(&before) && field.scalar(edits) != field.scalar(&before)
-            })).map(|scan| analyze_and_plan(scan, &ManualEdits::default(), &entry.decisions).0);
-            for field in FormField::SCALARS {
-                let changed = field.scalar(edits) != field.scalar(&before);
-                if changed || (field == FormField::Year && edits.year_keep_only != before.year_keep_only)
-                    || (field == FormField::Track && edits.auto_track != before.auto_track)
-                {
-                    effects.reset(field.key(), DraftReset::Basic);
-                }
-                if changed && !(field == FormField::Year && edits.year_keep_only) {
-                    if field.has_edit(&before) && let Some(source) = &source {
-                        Self::restore_scalar(field.scalar_mut(edits), field.shown_scalar(Some(source)));
-                    } else {
-                        // Legacy callers can explicitly set the shown candidate or clear an
-                        // unreadable value. Returning from a draft uses the displayed baseline.
-                        Self::restore_legacy_scalar(entry.scanned.as_ref(), field.key(), field.scalar_mut(edits));
-                    }
-                }
+            if !entry.edits.year_keep_only {
+                entry.edits.year_keep_only = true;
+                effects.reset("TDRC", DraftReset::Basic);
             }
             effects.clear_failed_operation();
             true
         });
     }
 
-    fn restore_scalar(edit: &mut FieldEdit<String>, baseline: &str) {
-        let entered = match edit {
-            FieldEdit::Clear => "",
-            FieldEdit::Set(value) => value.as_str(),
-            FieldEdit::Unchanged => return,
-        };
-        if nfc_eq(entered, baseline) {
-            *edit = FieldEdit::Unchanged;
-        }
+    pub fn set_front_cover(&mut self, ids: &[u64], picture: NewPictureData) {
+        self.edit_front_cover(ids, FieldEdit::Set(picture));
     }
 
-    fn restore_legacy_scalar(scanned: Option<&ScannedFile>, key: &str, edit: &mut FieldEdit<String>) {
-        if let Some(baseline) = scanned.and_then(|scan| original_scalar_input(scan, key)) {
-            Self::restore_scalar(edit, &baseline);
+    pub fn clear_front_cover(&mut self, ids: &[u64]) {
+        self.edit_front_cover(ids, FieldEdit::Clear);
+    }
+
+    fn edit_front_cover(&mut self, ids: &[u64], edit: FieldEdit<NewPictureData>) {
+        for &id in ids {
+            self.change_draft(id, |entry, effects| {
+                if entry.fs_restriction.is_some() {
+                    return false;
+                }
+                entry.edits.front_cover = edit.clone();
+                effects.reset("APIC_FRONT", DraftReset::Basic);
+                true
+            });
         }
     }
 
@@ -1461,149 +1392,6 @@ impl Workspace {
             true
         });
         applied
-    }
-
-    /// Apply only the rows changed in the common form. Validate the entire group before
-    /// updating drafts so a stale or ambiguous target never changes a subset of files.
-    pub fn apply_batch_artist_rows(
-        &mut self,
-        targets: &[BatchArtistTarget],
-        changes: &[BatchArtistRowChange],
-        additions: &[BatchArtistAddition],
-    ) -> Result<(), String> {
-        const KEY: &str = "TPE1";
-        let stale = || "Исходные строки исполнителей изменились – проверьте текущий список и повторите правку".to_owned();
-        let mut prepared = Vec::new();
-        for target in targets {
-            let entry = self.entry(target.id).ok_or_else(stale)?;
-            if entry.fs_restriction.is_some() || matches!(entry.last_op, LastOperation::Saving)
-                || entry.batch_artist_token().as_deref() != Some(target.token.as_str())
-            {
-                return Err(stale());
-            }
-            let view = entry.analysis.as_ref().and_then(|a| a.list_views.get(KEY)).ok_or_else(stale)?;
-            let before = entry.edits.list_edits.get(KEY);
-            let mut draft = before.cloned().unwrap_or_default();
-            let normalize = |value: &str| (!value.is_empty()).then(|| crate::encoding::to_nfc(value));
-            for change in changes {
-                let id = view.ids.get(change.index).filter(|id| !view.unmatched.contains(id))
-                    .ok_or_else(stale)?;
-                draft.update(view, id, change.value.clone(), normalize);
-            }
-            for addition in additions.iter().filter(|row| !row.value.trim().is_empty()) {
-                if !addition.id.starts_with("new-") || view.ids.contains(&addition.id) {
-                    return Err(stale());
-                }
-                draft.update(view, &addition.id, Some(addition.value.clone()), normalize);
-            }
-            if before == Some(&draft) || (before.is_none() && draft.is_empty()) {
-                continue;
-            }
-            let mut projection = crate::list_edit::ListView::new(view.source.clone());
-            if projection.render(Some(&draft)).0.iter().all(|value| value.trim().is_empty()) {
-                return Err("Введите исполнителя для замены или выберите «Очистить» для удаления".into());
-            }
-            prepared.push((target.id, draft));
-        }
-        for (id, draft) in prepared {
-            self.store_list_draft(id, KEY, draft);
-        }
-        Ok(())
-    }
-
-    /// Validate and apply batch edits to selected files (Title & manual Track excluded by design).
-    /// Empty/whitespace `BatchFieldAction::Replace` NEVER silently clears existing values!
-    /// Returns `Err` explaining that explicit «Очистить» or a non-empty value is required when any
-    /// `Replace` action is empty, while leaving individual values untouched.
-    pub fn apply_batch_edit_checked(
-        &mut self,
-        selected_ids: &[u64],
-        req: &BatchEditRequest,
-    ) -> Result<(), String> {
-        let mut rejected_fields: Vec<&'static str> = Vec::new();
-        if let BatchFieldAction::Replace(v) = &req.album {
-            if v.trim().is_empty() {
-                rejected_fields.push("Альбом");
-            }
-        }
-        if let BatchFieldAction::Replace(v) = &req.year {
-            if v.trim().is_empty() {
-                rejected_fields.push("Год");
-            }
-        }
-        if let BatchFieldAction::Replace(v) = &req.disc {
-            if v.trim().is_empty() {
-                rejected_fields.push("Номер диска");
-            }
-        }
-        if let BatchFieldAction::Replace(v) = &req.artists {
-            if v.iter().all(|s| s.trim().is_empty()) {
-                rejected_fields.push("Исполнитель");
-            }
-        }
-
-        for &id in selected_ids {
-            self.change_draft(id, |entry, effects| {
-                if entry.fs_restriction.is_some() { return false; }
-                let mut changed = false;
-                for (field, action) in [
-                    (FormField::Album, &req.album),
-                    (FormField::Year, &req.year),
-                    (FormField::Disc, &req.disc),
-                ] {
-                    let edit = match action {
-                        BatchFieldAction::Replace(value) if !value.trim().is_empty() => FieldEdit::Set(value.clone()),
-                        BatchFieldAction::Clear => FieldEdit::Clear,
-                        _ => continue,
-                    };
-                    *field.scalar_mut(&mut entry.edits) = edit;
-                    Self::restore_legacy_scalar(entry.scanned.as_ref(), field.key(), field.scalar_mut(&mut entry.edits));
-                    if field == FormField::Year { entry.edits.year_keep_only = false; }
-                    effects.reset(field.key(), DraftReset::Basic);
-                    changed = true;
-                }
-                let artists = match &req.artists {
-                    BatchFieldAction::Replace(values) => {
-                        let values: Vec<_> = values.iter().filter(|s| !s.trim().is_empty()).cloned().collect();
-                        (!values.is_empty()).then_some(FieldEdit::Set(values))
-                    }
-                    BatchFieldAction::Clear => Some(FieldEdit::Clear),
-                    BatchFieldAction::Keep => None,
-                };
-                if let Some(edit) = artists {
-                    entry.edits.artists = edit;
-                    effects.reset("TPE1", DraftReset::WholeList);
-                    changed = true;
-                }
-                let cover = match &req.front_cover {
-                    BatchFieldAction::Replace(picture) => Some(FieldEdit::Set(picture.clone())),
-                    BatchFieldAction::Clear => Some(FieldEdit::Clear),
-                    BatchFieldAction::Keep => None,
-                };
-                if let Some(edit) = cover {
-                    entry.edits.front_cover = edit;
-                    effects.reset("APIC_FRONT", DraftReset::Basic);
-                    changed = true;
-                }
-                changed
-            });
-        }
-
-        if !rejected_fields.is_empty() {
-            Err(format!(
-                "Поле «{}» в режиме «Заменить» пустое – индивидуальные значения сохранены; введите текст или выберите «Очистить»",
-                rejected_fields.join("», «")
-            ))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Apply batch edits to selected files (Title & manual Track are excluded by design!).
-    /// Only fields explicitly set to non-empty Replace or Clear are modified; empty Replace & Keep
-    /// leave individual values untouched!
-    pub fn apply_batch_edit(&mut self, selected_ids: &[u64], req: &BatchEditRequest) {
-        let _ = self.apply_batch_edit_checked(selected_ids, req);
     }
 
     /// Calculate the draft in visible order before modifying any row.

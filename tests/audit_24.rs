@@ -1,10 +1,9 @@
 //! Genuine batch replacements, as opposed to edits reverted in the GUI.
 mod common;
+use common::form::{FieldMode, FormCommand, FormError, FormField, FormTestExt};
 use common::*;
 use retag::encoding::LegacyEncoding;
-use retag::workspace::{
-    BatchArtistRowChange, BatchArtistTarget, BatchEditRequest, BatchFieldAction, Workspace,
-};
+use retag::workspace::Workspace;
 use std::fs;
 
 fn exact(entered: &[&str], expected: &[&str]) {
@@ -19,14 +18,7 @@ fn exact(entered: &[&str], expected: &[&str]) {
     });
     let ids = ws.add_files(&files).added_ids;
     assert_eq!(ids.len(), 2);
-    ws.apply_batch_edit_checked(
-        &ids,
-        &BatchEditRequest {
-            artists: BatchFieldAction::Replace(entered.iter().map(|s| s.to_string()).collect()),
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    ws.replace_batch_artists(&ids, entered);
     let plan = ws.build_save_plan(&ids, &Default::default());
     let report = ws.execute_save_plan(&plan, None);
     assert_eq!(report.saved.len(), 2);
@@ -98,13 +90,6 @@ fn ignore_blank() {
     exact(&["Лена", " \t"], &["Лена"]);
 }
 
-fn artist_targets(ws: &Workspace, ids: &[u64]) -> Vec<BatchArtistTarget> {
-    ids.iter().map(|&id| BatchArtistTarget {
-        id,
-        token: ws.entry(id).unwrap().batch_artist_token().unwrap(),
-    }).collect()
-}
-
 fn mp3(artists: &[&[u8]], flags: [u8; 2]) -> Vec<u8> {
     let mut frames = vec![make_v24_frame("TALB", [0, 0], &text_payload_utf8("Keep"))];
     frames.extend(artists.iter().map(|payload| make_v24_frame("TPE1", flags, payload)));
@@ -125,8 +110,7 @@ fn batch_row_edit_keeps_another_rows_pending_reading() {
     for id in &ids {
         assert_eq!(ws.entry(*id).unwrap().analysis.as_ref().unwrap().artists, ["Òåñò", "Old"]);
     }
-    let changes = [BatchArtistRowChange { index: 1, value: Some(" Cafe\u{301} ".into()) }];
-    ws.apply_batch_artist_rows(&artist_targets(&ws, &ids), &changes, &[]).unwrap();
+    ws.type_slot(&ids, FormField::Artists, 1, " Cafe\u{301} ").unwrap();
     let plan = ws.build_save_plan(&ids, &Default::default());
     assert_eq!(plan.not_ready_ids, [ids[0]]);
     let pending = &ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap().pending_encodings;
@@ -155,20 +139,14 @@ fn same_as_preview_resolves_conflict_only_on_explicit_replacement() {
     let mut ws = Workspace::new();
     let ids = ws.add_files(&files).added_ids;
     assert_eq!(ws.build_save_plan(&ids, &Default::default()).not_ready_ids, [ids[0]]);
-    ws.apply_batch_edit_checked(&ids, &BatchEditRequest {
-        artists: BatchFieldAction::Replace(vec!["Alpha".into()]),
-        ..Default::default()
-    }).unwrap();
+    ws.replace_batch_artists(&ids, &["Alpha"]);
     let plan = ws.build_save_plan(&ids, &Default::default());
     assert!(plan.not_ready_ids.is_empty());
     assert_eq!(ws.execute_save_plan(&plan, None).saved.len(), 2);
     for path in &files {
         assert_eq!(fs::read(path).unwrap().windows(4).filter(|bytes| *bytes == b"TPE1").count(), 1);
     }
-    ws.apply_batch_edit_checked(&ids, &BatchEditRequest {
-        artists: BatchFieldAction::Clear,
-        ..Default::default()
-    }).unwrap();
+    ws.set_mode(&ids, FormField::Artists, FieldMode::Clear);
     let plan = ws.build_save_plan(&ids, &Default::default());
     assert_eq!(ws.execute_save_plan(&plan, None).saved.len(), 2);
     for path in files {
@@ -183,14 +161,17 @@ fn stale_group_is_rejected_and_preexisting_draft_rebinds_on_reload() {
     let files = [dir.write_file("one.mp3", &original), dir.write_file("two.mp3", &original)];
     let mut ws = Workspace::new();
     let ids = ws.add_files(&files).added_ids;
-    let edit = [BatchArtistRowChange { index: 1, value: Some("Draft".into()) }];
-    ws.apply_batch_artist_rows(&artist_targets(&ws, &ids), &edit, &[]).unwrap();
-    let obsolete = artist_targets(&ws, &ids);
+    let obsolete = ws.type_slot(&ids, FormField::Artists, 1, "Draft").unwrap();
+    let edit = FormCommand::Input {
+        field: FormField::Artists,
+        slot: common::form::field(&obsolete, FormField::Artists).slots[1].id.clone(),
+        text: "Draft".into(),
+    };
     let updated = mp3(&[&text_payload_utf8_multi(&["Old", "Extra", "Old", "Keep"])], [0, 0]);
     fs::write(&files[1], &updated).unwrap();
     ws.reload_reapply_edits(ids[1]).unwrap();
     let before = ws.entry(ids[0]).unwrap().draft_version;
-    assert!(ws.apply_batch_artist_rows(&obsolete, &edit, &[]).is_err());
+    assert_eq!(ws.form_command(&ids, &obsolete.token, edit), Err(FormError::StaleToken));
     assert_eq!(ws.entry(ids[0]).unwrap().draft_version, before);
     let reloaded = ws.entry(ids[1]).unwrap();
     assert!(reloaded.analysis.as_ref().unwrap().decisions.iter()
@@ -202,13 +183,14 @@ fn stale_group_is_rejected_and_preexisting_draft_rebinds_on_reload() {
 fn batch_row_edit_keeps_protected_payload_blocked() {
     let dir = TempTestDir::new("retag24-readonly");
     let bytes = mp3(&[&text_payload_utf8_multi(&["Alpha", "Beta"])], [0x40, 0]);
-    let file = dir.write_file("protected.mp3", &bytes);
+    let files = [dir.write_file("protected.mp3", &bytes), dir.write_file("peer.mp3", &bytes)];
     let mut ws = Workspace::new();
-    let ids = ws.add_files(std::slice::from_ref(&file)).added_ids;
-    let change = [BatchArtistRowChange { index: 1, value: Some("Edited".into()) }];
-    ws.apply_batch_artist_rows(&artist_targets(&ws, &ids), &change, &[]).unwrap();
+    let ids = ws.add_files(&files).added_ids;
+    ws.type_slot(&ids, FormField::Artists, 1, "Edited").unwrap();
     let plan = ws.build_save_plan(&ids, &Default::default());
     assert_eq!(plan.not_ready_ids, ids);
     assert!(ws.execute_save_plan(&plan, None).saved.is_empty());
-    assert_eq!(fs::read(&file).unwrap(), bytes);
+    for file in files {
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
 }

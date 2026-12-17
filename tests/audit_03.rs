@@ -1,6 +1,7 @@
 //! Проверки третьего аудита Retag, только синтетические MP3 во временных каталогах.
 //! Скопировать в tests/audit_03.rs. Команда: cargo test --locked --test audit_03
 mod common;
+use common::form::{FormField, FormTestExt};
 use common::*;
 use retag::model::{ExtraEditValue, FieldEdit, ReadinessKind};
 use retag::workspace::Workspace;
@@ -16,7 +17,7 @@ fn text(id: &str, val: &str) -> Vec<u8> {
     make_v24_frame(id, [0, 0], &text_payload_utf8(val))
 }
 fn album(ws: &mut Workspace, id: u64) {
-    ws.edit_single_field(id, |e| e.album = FieldEdit::Set("Album".into()));
+    ws.type_field(id, FormField::Album, "Album");
 }
 fn check_conflict(key: &str, a: Vec<u8>, b: Vec<u8>) {
     let dir = TempTestDir::new("audit03-conflict");
