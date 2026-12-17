@@ -170,7 +170,69 @@ fn fixtures() -> Vec<Fixture> {
             name: "untagged",
             bytes: sample_mp3_audio(),
         },
+        Fixture {
+            name: "extras",
+            bytes: v24(&[
+                text("TIT2", &["Song"]),
+                text("TCOM", &["Bach", "Handel"]),
+                text("TCON", &["Rock", "Jazz"]),
+                lang_text("COMM", "", "Note"),
+                lang_text("USLT", "", "Words\nmore"),
+            ]),
+        },
+        Fixture {
+            name: "extras-exact",
+            bytes: v24(&[
+                text("TCOM", &["  Cafe\u{301}  ", "", "Old"]),
+                text("TCON", &["17", "(9)", "Custom"]),
+                lang_text("COMM", "", " Cafe\u{301} "),
+                lang_text("COMM", "desc", "Other"),
+                lang_text("USLT", "", "a\r\nb"),
+            ]),
+        },
+        Fixture {
+            name: "extras-legacy",
+            bytes: v24(&[
+                make_v24_frame(
+                    "TCOM",
+                    [0, 0],
+                    &latin1(&[0xd2, 0xe5, 0xf1, 0xf2, 0, b'O', b'l', b'd']),
+                ),
+                make_v24_frame(
+                    "COMM",
+                    [0, 0],
+                    &[&[0u8][..], b"eng", &[0], &cp1251_bytes("Привет")].concat(),
+                ),
+            ]),
+        },
+        Fixture {
+            name: "extras-v23",
+            bytes: [
+                make_v23_tag(
+                    &[
+                        make_v23_frame("TIT2", [0, 0], &text_payload_latin1(b"Song")),
+                        make_v23_frame("TCOM", [0, 0], &text_payload_latin1(b"Lennon/McCartney")),
+                        make_v23_frame("TCON", [0, 0], &text_payload_latin1(b"(17)Rock")),
+                        make_v23_frame(
+                            "COMM",
+                            [0, 0],
+                            &[&[0u8][..], b"eng", &[0], b"Note"].concat(),
+                        ),
+                    ],
+                    false,
+                    false,
+                    32,
+                ),
+                sample_mp3_audio(),
+            ]
+            .concat(),
+        },
     ]
+}
+
+/// A comment or lyrics frame in UTF-8 with the language `eng`.
+fn lang_text(id: &str, description: &str, value: &str) -> Vec<u8> {
+    make_v24_frame(id, [0, 0], &comm_payload_utf8("eng", description, value))
 }
 
 fn fixture(name: &str) -> Fixture {
@@ -267,6 +329,48 @@ const ROW_TEXTS: &[&str] = &[
     "Old",
 ];
 
+/// Composers, genres, comments and lyrics that ⌘E edits in the test files.
+const EXTRA_KEYS: &[&str] = &[
+    "TCOM",
+    "TCON",
+    "COMM:eng:",
+    "USLT:eng:",
+    "COMM:und:",
+    "USLT:und:",
+];
+
+/// What the «+» buttons of ⌘E add to a file that lacks them.
+const NEW_EXTRA_KEYS: &[&str] = &["TCOM", "TCON", "COMM:und:", "USLT:und:"];
+
+fn is_extra_list(key: &str) -> bool {
+    matches!(key, "TCOM" | "TCON")
+}
+
+fn extra_frame(key: &str) -> &str {
+    key.split(':').next().unwrap_or(key)
+}
+
+/// Texts typed into a composer or genre row. An empty row removes its value.
+const EXTRA_ROW_TEXTS: &[&str] = &[
+    "Bach1",
+    "  Spaced  ",
+    "Cafe\u{301}",
+    "AC/DC",
+    "x\r\ny",
+    "Old",
+    "",
+];
+
+/// Texts typed into a comment or lyrics. Empty text clears it.
+const EXTRA_TEXTS: &[&str] = &[
+    "Note1",
+    "  Spaced  ",
+    "Cafe\u{301}",
+    "Line\nbreak",
+    "x\r\ny",
+    "",
+];
+
 /// The buttons «Не менять», «Заменить», «Очистить» of a batch field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -297,27 +401,50 @@ enum Op {
     BatchMode(Option<Field>, Mode),
     /// An edit made to one file of the selection alone.
     Only(usize, Box<Op>),
+    /// ⌘E: text typed into a composer or genre row (key, row, text).
+    ExtraTypeRow(String, String, String),
+    /// ⌘E: «+ Значение» of a list, then text typed into the new row.
+    ExtraAddRow(String, String),
+    /// ⌘E: ✕ of the row added by `ExtraAddRow`.
+    ExtraDropAddedRow(String),
+    /// ⌘E: ✕ of an existing row.
+    ExtraRemoveRow(String, String),
+    /// ⌘E: the text of a comment or lyrics.
+    ExtraText(String, String),
+    /// ⌘E: «Очистить».
+    ExtraClear(String),
+    /// ⌘E: «+» for a composer, genre, comment or lyrics the file lacks, with its first value.
+    ExtraNew(String, String),
 }
 
-/// What the user sees in the form.
+/// What the user sees in the form and in ⌘E.
 #[derive(Clone, Debug, PartialEq)]
 struct Shown {
     fields: Vec<String>,
     artists: Vec<String>,
+    /// Editable composers, genres, comment and lyrics by key.
+    extras: BTreeMap<String, Vec<String>>,
 }
 
 /// The only code that knows how the edit API is called.
 mod driver {
     use super::{Field, Mode, Op};
     use retag::form::{FieldMode, FormCommand, FormField, FormView};
+    use retag::model::{ExtraEditValue, FieldEdit};
     use retag::workspace::Workspace;
 
     pub const ARTISTS: &str = "TPE1";
+    /// The window names a row added with «+ Значение» before it reaches the core.
+    const ADDED_EXTRA_ROW: &str = "new-000000000001";
 
     pub fn row_ids(ws: &Workspace, id: u64) -> Vec<String> {
+        list_row_ids(ws, id, ARTISTS)
+    }
+
+    pub fn list_row_ids(ws: &Workspace, id: u64, key: &str) -> Vec<String> {
         ws.entry(id)
             .and_then(|e| e.analysis.as_ref())
-            .map(|a| a.list_row_ids(ARTISTS).to_vec())
+            .map(|a| a.list_row_ids(key).to_vec())
             .unwrap_or_default()
     }
 
@@ -489,6 +616,51 @@ mod driver {
                 },
             )
             .map(drop),
+            Op::ExtraTypeRow(key, row, text) => {
+                ws.edit_list_row(id, key, row, Some(text.clone()));
+                Ok(())
+            }
+            Op::ExtraAddRow(key, text) => {
+                ws.edit_list_row(id, key, ADDED_EXTRA_ROW, Some(text.clone()));
+                Ok(())
+            }
+            Op::ExtraDropAddedRow(key) => {
+                ws.edit_list_row(id, key, ADDED_EXTRA_ROW, None);
+                Ok(())
+            }
+            Op::ExtraRemoveRow(key, row) => {
+                ws.edit_list_row(id, key, row, None);
+                Ok(())
+            }
+            Op::ExtraText(key, text) => {
+                let edit = if text.is_empty() {
+                    FieldEdit::Clear
+                } else if key.starts_with("COMM:") {
+                    FieldEdit::Set(ExtraEditValue::CommentText(text.clone()))
+                } else {
+                    FieldEdit::Set(ExtraEditValue::LyricsText(text.clone()))
+                };
+                ws.edit_extra_item(id, key, edit);
+                Ok(())
+            }
+            Op::ExtraClear(key) => {
+                ws.edit_extra_item(id, key, FieldEdit::Clear);
+                Ok(())
+            }
+            Op::ExtraNew(key, text) => {
+                // The window refuses to add an empty value.
+                if text.is_empty() {
+                    return Ok(());
+                }
+                let value = match key.as_str() {
+                    "TCOM" => ExtraEditValue::Composers(vec![text.clone()]),
+                    "TCON" => ExtraEditValue::Genres(vec![text.clone()]),
+                    k if k.starts_with("COMM:") => ExtraEditValue::CommentText(text.clone()),
+                    _ => ExtraEditValue::LyricsText(text.clone()),
+                };
+                ws.edit_extra_item(id, key, FieldEdit::Set(value));
+                Ok(())
+            }
             Op::Only(..)
             | Op::BatchType(..)
             | Op::BatchTypeRow(..)
@@ -567,6 +739,23 @@ fn shown(entry: &FileEntry) -> Shown {
             value(&a.disc_display),
         ],
         artists: a.artists.clone(),
+        // A cleared value may keep an empty editor until saving; both mean no value.
+        extras: a
+            .extras
+            .iter()
+            .filter(|x| x.editable_kind.is_some())
+            .filter(|x| {
+                x.editable_values
+                    .as_ref()
+                    .is_some_and(|v| v.iter().any(|s| !s.is_empty()))
+            })
+            .map(|x| {
+                (
+                    x.logical_key.clone(),
+                    x.editable_values.clone().unwrap_or_default(),
+                )
+            })
+            .collect(),
     }
 }
 
@@ -697,6 +886,19 @@ fn start(fx: &Fixture) -> (Shown, Vec<String>) {
     )
 }
 
+/// Row identities of each composer and genre list as ⌘E shows them.
+fn extra_rows(fx: &Fixture) -> BTreeMap<String, Vec<String>> {
+    let dir = TempTestDir::new("invariants-extra-rows");
+    let path = dir.write_file("start.mp3", &fx.bytes);
+    let mut ws = Workspace::new();
+    let id = ws.add_files(&[path]).added_ids[0];
+    EXTRA_KEYS
+        .iter()
+        .filter(|key| is_extra_list(key))
+        .map(|&key| (key.to_string(), driver::list_row_ids(&ws, id, key)))
+        .collect()
+}
+
 // ---------------------------------------------------------------------------
 // Comparing results
 // ---------------------------------------------------------------------------
@@ -782,10 +984,26 @@ fn frames(bytes: &[u8]) -> Vec<Frame> {
     out
 }
 
-fn frames_without(bytes: &[u8], frame_id: &str) -> Vec<Frame> {
+/// Frames other than those of an edited value: a frame ID, or
+/// `<frame>:<language>:<description>` for one comment or lyrics.
+fn frames_without_key(bytes: &[u8], key: &str) -> Vec<Frame> {
+    let mut parts = key.splitn(3, ':');
+    let id = parts.next().unwrap_or(key);
+    let language = parts.next().zip(parts.next());
     frames(bytes)
         .into_iter()
-        .filter(|f| f.id != frame_id)
+        .filter(|f| {
+            if f.id != id {
+                return true;
+            }
+            let (Some((lang, description)), Content::Raw(p)) = (language, &f.content) else {
+                return false;
+            };
+            let own = p
+                .get(4..)
+                .map(|rest| rest.split(|&b| b == 0).next().unwrap_or_default());
+            !(p.get(1..4) == Some(lang.as_bytes()) && own == Some(description.as_bytes()))
+        })
         .collect()
 }
 
@@ -858,19 +1076,24 @@ fn field_name(field: Option<Field>) -> &'static str {
     }
 }
 
-fn op_name(op: &Op) -> &'static str {
+fn op_name(op: &Op) -> String {
     match op {
-        Op::Type(f, _) | Op::Revert(f) | Op::BatchReplace(f, _) => field_name(Some(*f)),
-        Op::BatchType(f, _) | Op::BatchMode(f, _) => field_name(*f),
-        Op::TypeRow(..) | Op::BatchTypeRow(..) | Op::RevertArtists => "artist row",
-        Op::AddRow(_) | Op::DropAddedRow => "added artist row",
-        Op::RemoveRow(_) => "removed artist row",
+        Op::Type(f, _) | Op::Revert(f) | Op::BatchReplace(f, _) => field_name(Some(*f)).into(),
+        Op::BatchType(f, _) | Op::BatchMode(f, _) => field_name(*f).into(),
+        Op::TypeRow(..) | Op::BatchTypeRow(..) | Op::RevertArtists => "artist row".into(),
+        Op::AddRow(_) | Op::DropAddedRow => "added artist row".into(),
+        Op::RemoveRow(_) => "removed artist row".into(),
         Op::Only(_, op) => op_name(op),
+        Op::ExtraTypeRow(key, ..) => format!("⌘E {key} row"),
+        Op::ExtraAddRow(key, _) | Op::ExtraDropAddedRow(key) => format!("⌘E added {key} row"),
+        Op::ExtraRemoveRow(key, _) => format!("⌘E removed {key} row"),
+        Op::ExtraText(key, _) | Op::ExtraClear(key) => format!("⌘E {key}"),
+        Op::ExtraNew(key, _) => format!("⌘E new {key}"),
     }
 }
 
 fn target(ops: &[Op]) -> String {
-    let mut names: Vec<&str> = ops.iter().map(op_name).collect();
+    let mut names: Vec<String> = ops.iter().map(op_name).collect();
     names.sort_unstable();
     names.dedup();
     names.join(" + ")
@@ -969,6 +1192,14 @@ enum Target {
     Row(usize),
     NewRow,
     Removal(usize),
+    /// A row of a ⌘E list (key, row).
+    ExtraRow(&'static str, usize),
+    ExtraNewRow(&'static str),
+    ExtraText(&'static str),
+    /// A ⌘E value the file lacks.
+    ExtraNew(&'static str),
+    /// An existing ⌘E row removed with ✕. ⌘E has no way to undo it.
+    ExtraRemoval(&'static str, usize),
 }
 
 fn targets(start: &Shown) -> Vec<Target> {
@@ -976,17 +1207,33 @@ fn targets(start: &Shown) -> Vec<Target> {
     t.extend((0..start.artists.len()).map(Target::Row));
     t.push(Target::NewRow);
     t.extend((0..start.artists.len()).map(Target::Removal));
+    for &key in EXTRA_KEYS {
+        match start.extras.get(key) {
+            None if NEW_EXTRA_KEYS.contains(&key) => t.push(Target::ExtraNew(key)),
+            None => {}
+            Some(values) if is_extra_list(key) => {
+                t.extend((0..values.len()).map(|i| Target::ExtraRow(key, i)));
+                t.push(Target::ExtraNewRow(key));
+            }
+            Some(_) => t.push(Target::ExtraText(key)),
+        }
+    }
     t
 }
 
 /// Edits on one or two targets, each followed by a way to undo it.
-fn undone_sequence(rng: &mut Rng, start: &Shown, row_ids: &[String]) -> Vec<Op> {
+fn undone_sequence(
+    rng: &mut Rng,
+    start: &Shown,
+    row_ids: &[String],
+    extra_rows: &BTreeMap<String, Vec<String>>,
+) -> Vec<Op> {
     let all = targets(start);
     let first = all[rng.below(all.len())];
     let mut chosen = vec![first];
     if rng.coin() {
         let second = all[rng.below(all.len())];
-        let artists = |t: Target| !matches!(t, Target::Field(_));
+        let artists = |t: Target| matches!(t, Target::Row(_) | Target::NewRow | Target::Removal(_));
         // Removing a row and typing into a row are undone together by "revert".
         if second != first && !(artists(first) && artists(second)) {
             chosen.push(second);
@@ -1031,6 +1278,57 @@ fn undone_sequence(rng: &mut Rng, start: &Shown, row_ids: &[String]) -> Vec<Op> 
                 edits.push(Op::RemoveRow(row_ids[i].clone()));
                 undo.push(Op::RevertArtists);
             }
+            Target::ExtraRow(key, i) => {
+                let row = extra_rows[key][i].clone();
+                for _ in 0..k {
+                    edits.push(Op::ExtraTypeRow(
+                        key.into(),
+                        row.clone(),
+                        rng.pick(EXTRA_ROW_TEXTS).into(),
+                    ));
+                }
+                undo.push(Op::ExtraTypeRow(
+                    key.into(),
+                    row,
+                    start.extras[key][i].clone(),
+                ));
+            }
+            Target::ExtraNewRow(key) => {
+                for _ in 0..k {
+                    edits.push(Op::ExtraAddRow(
+                        key.into(),
+                        rng.pick(EXTRA_ROW_TEXTS).into(),
+                    ));
+                }
+                undo.push(if rng.coin() {
+                    Op::ExtraDropAddedRow(key.into())
+                } else {
+                    Op::ExtraAddRow(key.into(), String::new())
+                });
+            }
+            Target::ExtraText(key) => {
+                for _ in 0..k {
+                    edits.push(Op::ExtraText(key.into(), rng.pick(EXTRA_TEXTS).into()));
+                }
+                undo.push(Op::ExtraText(key.into(), start.extras[key][0].clone()));
+            }
+            Target::ExtraNew(key) => {
+                let texts = if is_extra_list(key) {
+                    EXTRA_ROW_TEXTS
+                } else {
+                    EXTRA_TEXTS
+                };
+                edits.push(Op::ExtraNew(
+                    key.into(),
+                    rng.pick(&texts[..texts.len() - 1]).into(),
+                ));
+                undo.push(if !is_extra_list(key) && rng.coin() {
+                    Op::ExtraText(key.into(), String::new())
+                } else {
+                    Op::ExtraClear(key.into())
+                });
+            }
+            Target::ExtraRemoval(..) => unreachable!("targets() offers no removal in ⌘E"),
         }
     }
     undo.reverse();
@@ -1049,9 +1347,10 @@ fn i1_undone_edit_leaves_the_file_untouched() {
     for fx in fixtures() {
         let control = run(&[&fx], &[], false);
         let (start, row_ids) = start(&fx);
+        let extra_rows = extra_rows(&fx);
         for seed in 0..SEQUENCES_PER_FILE {
             let mut rng = Rng::new(fx.name, seed);
-            let ops = undone_sequence(&mut rng, &start, &row_ids);
+            let ops = undone_sequence(&mut rng, &start, &row_ids, &extra_rows);
             let edited = run(&[&fx], &ops, false);
             report.cases += 1;
             if let Some(message) = &edited.rejected {
@@ -1147,6 +1446,14 @@ fn other_questions(questions: &[String], frame: &str, row: Option<usize>) -> Vec
         .collect()
 }
 
+/// An empty value cannot end a stored list: read back, it is a terminator. When
+/// an edit leaves empty values at the end, the form and the file drop them.
+fn drop_trailing_empty(values: &mut Vec<String>) {
+    while values.last().is_some_and(String::is_empty) {
+        values.pop();
+    }
+}
+
 /// By T4 a frame whose tag-alter-preservation flag is set must be dropped or
 /// decided on whenever the tag changes, so any edit of such a file opens a
 /// question. I1 still covers these files: an undone edit must not open it.
@@ -1184,13 +1491,81 @@ fn i2_edit_changes_only_its_own_value() {
                 }
             }
         }
+        for (i, row) in row_ids.iter().enumerate() {
+            cases.push((
+                vec![Op::RemoveRow(row.clone())],
+                Target::Removal(i),
+                String::new(),
+            ));
+        }
+        let extra_rows = extra_rows(&fx);
+        for &key in EXTRA_KEYS {
+            match start.extras.get(key) {
+                None if !NEW_EXTRA_KEYS.contains(&key) => {}
+                None => {
+                    let texts = if is_extra_list(key) {
+                        EXTRA_ROW_TEXTS
+                    } else {
+                        EXTRA_TEXTS
+                    };
+                    let value = rng.pick(&texts[..texts.len() - 1]);
+                    cases.push((
+                        vec![Op::ExtraNew(key.into(), value.into())],
+                        Target::ExtraNew(key),
+                        value.into(),
+                    ));
+                }
+                Some(values) if is_extra_list(key) => {
+                    for (i, row) in extra_rows[key].iter().enumerate() {
+                        for _ in 0..EDITS_PER_TARGET {
+                            let value = rng.pick(EXTRA_ROW_TEXTS);
+                            if value != values[i] {
+                                cases.push((
+                                    vec![Op::ExtraTypeRow(key.into(), row.clone(), value.into())],
+                                    Target::ExtraRow(key, i),
+                                    value.into(),
+                                ));
+                            }
+                        }
+                        cases.push((
+                            vec![Op::ExtraRemoveRow(key.into(), row.clone())],
+                            Target::ExtraRemoval(key, i),
+                            String::new(),
+                        ));
+                    }
+                }
+                Some(values) => {
+                    for _ in 0..EDITS_PER_TARGET {
+                        let value = rng.pick(EXTRA_TEXTS);
+                        if value != values[0] {
+                            cases.push((
+                                vec![Op::ExtraText(key.into(), value.into())],
+                                Target::ExtraText(key),
+                                value.into(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         for (ops, edited_target, value) in cases {
             let (frame, row) = match edited_target {
                 Target::Field(f) => (f.frame(), None),
-                Target::Row(i) => ("TPE1", Some(i)),
-                Target::NewRow | Target::Removal(_) => {
+                Target::Row(i) | Target::Removal(i) => ("TPE1", Some(i)),
+                Target::ExtraRow(key, i) | Target::ExtraRemoval(key, i) => {
+                    (extra_frame(key), Some(i))
+                }
+                Target::ExtraText(key) | Target::ExtraNew(key) => (extra_frame(key), None),
+                Target::NewRow | Target::ExtraNewRow(_) => {
                     unreachable!("only fields and rows are edited here")
                 }
+            };
+            let edited_key = match edited_target {
+                Target::ExtraRow(key, _)
+                | Target::ExtraRemoval(key, _)
+                | Target::ExtraText(key)
+                | Target::ExtraNew(key) => key,
+                _ => frame,
             };
             let edited = run(&[&fx], &ops, true);
             report.cases += 1;
@@ -1216,10 +1591,16 @@ fn i2_edit_changes_only_its_own_value() {
                 });
                 continue;
             }
-            let (cf, ef) = (
-                frames_without(&c.bytes, frame),
-                frames_without(&e.bytes, frame),
-            );
+            // A rewritten file stores a genre code such as `17` as `Rock` (spec, T3 and
+            // table of cases: «TCON=(17) — в форме и результате Rock»). Genres are
+            // compared as shown, under «other ⌘E values».
+            let without_genres = |bytes: &[u8]| -> Vec<Frame> {
+                frames_without_key(bytes, edited_key)
+                    .into_iter()
+                    .filter(|f| f.id != "TCON")
+                    .collect()
+            };
+            let (cf, ef) = (without_genres(&c.bytes), without_genres(&e.bytes));
             if cf != ef {
                 let missing: Vec<_> = cf.iter().filter(|f| !ef.contains(f)).collect();
                 let extra: Vec<_> = ef.iter().filter(|f| !cf.contains(f)).collect();
@@ -1259,12 +1640,15 @@ fn i2_edit_changes_only_its_own_value() {
                         });
                     }
                 }
-                Target::NewRow | Target::Removal(_) => {
+                Target::NewRow | Target::ExtraNewRow(_) => {
                     unreachable!("only fields and rows are edited here")
                 }
-                Target::Row(i) => {
+                Target::Row(i) | Target::Removal(i) => {
                     let mut expected = cr.artists.clone();
-                    if let Some(slot) = expected.get_mut(i) {
+                    if matches!(edited_target, Target::Removal(_)) {
+                        expected.remove(i);
+                        drop_trailing_empty(&mut expected);
+                    } else if let Some(slot) = expected.get_mut(i) {
                         *slot = retag::encoding::to_nfc(&value);
                     }
                     if er.artists != expected {
@@ -1273,6 +1657,56 @@ fn i2_edit_changes_only_its_own_value() {
                         });
                     }
                 }
+                Target::ExtraRow(..)
+                | Target::ExtraRemoval(..)
+                | Target::ExtraText(_)
+                | Target::ExtraNew(_) => {
+                    if cr.artists != er.artists {
+                        report.fail(key("artists"), || {
+                            format!(
+                                "{:?} instead of {:?} after {}",
+                                er.artists,
+                                cr.artists,
+                                seq()
+                            )
+                        });
+                    }
+                    let mut expected = cr.extras.get(edited_key).cloned().unwrap_or_default();
+                    match edited_target {
+                        Target::ExtraRow(_, i) if !value.is_empty() => {
+                            expected[i] = retag::encoding::to_nfc(&value);
+                        }
+                        Target::ExtraRow(_, i) | Target::ExtraRemoval(_, i) => {
+                            expected.remove(i);
+                            drop_trailing_empty(&mut expected);
+                        }
+                        _ if value.is_empty() => expected.clear(),
+                        _ => expected = vec![retag::encoding::to_nfc(&value)],
+                    }
+                    let read = er.extras.get(edited_key).cloned().unwrap_or_default();
+                    if read != expected {
+                        report.fail(key("edited ⌘E value"), || {
+                            format!("{read:?} instead of {expected:?} after {}", seq())
+                        });
+                    }
+                }
+            }
+            let others = |s: &Shown| -> Vec<(String, Vec<String>)> {
+                s.extras
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != edited_key)
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            };
+            if others(cr) != others(er) {
+                report.fail(key("other ⌘E values"), || {
+                    format!(
+                        "{:?} instead of {:?} after {}",
+                        others(er),
+                        others(cr),
+                        seq()
+                    )
+                });
             }
         }
     }
@@ -1375,6 +1809,36 @@ fn i4_saved_file_shows_what_the_form_showed_and_needs_no_second_write() {
             cases.push(vec![Op::TypeRow(row.clone(), rng.pick(ROW_TEXTS).into())]);
         }
         cases.push(vec![Op::AddRow(rng.pick(ROW_TEXTS).into())]);
+        for row in &row_ids {
+            cases.push(vec![Op::RemoveRow(row.clone())]);
+        }
+        let start = start_of(&fx);
+        for (key, rows) in extra_rows(&fx) {
+            for row in &rows {
+                cases.push(vec![Op::ExtraTypeRow(
+                    key.clone(),
+                    row.clone(),
+                    rng.pick(EXTRA_ROW_TEXTS).into(),
+                )]);
+                cases.push(vec![Op::ExtraRemoveRow(key.clone(), row.clone())]);
+            }
+            if !rows.is_empty() {
+                cases.push(vec![Op::ExtraAddRow(
+                    key.clone(),
+                    rng.pick(EXTRA_ROW_TEXTS).into(),
+                )]);
+            }
+        }
+        for &key in EXTRA_KEYS {
+            if !start.extras.contains_key(key) && NEW_EXTRA_KEYS.contains(&key) {
+                cases.push(vec![Op::ExtraNew(key.into(), "New value".into())]);
+            } else if start.extras.contains_key(key) && !is_extra_list(key) {
+                cases.push(vec![Op::ExtraText(
+                    key.into(),
+                    rng.pick(EXTRA_TEXTS).into(),
+                )]);
+            }
+        }
         for ops in cases {
             let first = run(&[&fx], &ops, true);
             report.cases += 1;
