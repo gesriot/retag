@@ -65,7 +65,7 @@ fn parse_mp3_frame_header(b: &[u8]) -> Option<FrameHeader> {
     };
     let layer_bits = (b[1] >> 1) & 0x03;
     if layer_bits != 1 {
-        // Must be Layer III (01) for MP3!
+        // Must be Layer III (01) for MP3.
         return None;
     }
     let bitrate_idx = ((b[2] >> 4) & 0x0F) as usize;
@@ -190,7 +190,7 @@ fn parse_vbr_header(frame: &[u8], hdr: &FrameHeader) -> Option<(bool, Option<u32
 
 /// Probe up to `SCAN_LIMIT` bytes of the preserved region `[preserved_start .. preserved_end]`
 /// to confirm valid MP3 (MPEG Layer III) audio frames and compute duration/bitrate/sample rate/channels.
-/// Does NOT read the whole file into memory.
+/// Does not read the whole file into memory.
 pub fn probe_mp3_audio<R: Read + Seek>(
     reader: &mut R,
     preserved_start: u64,
@@ -200,7 +200,7 @@ pub fn probe_mp3_audio<R: Read + Seek>(
         return Ok(None);
     }
     let preserved_len = preserved_end - preserved_start;
-    // Scan up to 128 KiB from start of preserved region (covers unusual prefixes/zero padding before audio!)
+    // Scan up to 128 KiB from start of preserved region (covers unusual prefixes/zero padding before audio).
     const SCAN_LIMIT: usize = 131_072;
     let to_read = (preserved_len as usize).min(SCAN_LIMIT);
     reader.seek(SeekFrom::Start(preserved_start))?;
@@ -244,7 +244,7 @@ pub fn probe_mp3_audio<R: Read + Seek>(
                 }
             }
         } else if next1 <= preserved_len as usize && best_single.is_none() {
-            // Very tiny valid 1-frame MP3 file (e.g., unit test fixtures!)
+            // Very tiny valid 1-frame MP3 file (e.g., unit test fixtures).
             if (next1 as u64) <= preserved_len && i == 0 || best_single.is_none() {
                 best_single = Some((i, h1));
             }

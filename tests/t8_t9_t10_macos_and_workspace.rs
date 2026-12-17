@@ -21,7 +21,7 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
         false,
         false,
         false,
-        256, // T9: even with large padding, NEVER in-place write — always temp + safe replace!
+        256, // T9: even with large padding, never in-place write — always temp + safe replace.
     );
     data.extend_from_slice(&sample_mp3_audio());
     let p = dir.write_file("meta_test.mp3", &data);
@@ -29,7 +29,7 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
     // 1. Set POSIX permissions to 0o640
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o640)).unwrap();
 
-    // 2. Set custom birth time (crtime) AND older mtime using macOS `touch -t` (2020-01-15 10:00)
+    // 2. Set custom birth time (crtime) and older mtime using macOS `touch -t` (2020-01-15 10:00)
     let st = Command::new("/usr/bin/touch")
         .args(["-t", "202001151000", p.to_str().unwrap()])
         .status()
@@ -60,27 +60,27 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
     set_xattr("com.apple.quarantine", b"0081;60000000;Safari;");
     set_xattr("user.retag.custom", b"custom-value-42");
 
-    // 4. Add a real macOS ACL entry via `/bin/chmod +a` (non-blocking read ACL to verify ACL preservation!)
+    // 4. Add a real macOS ACL entry via `/bin/chmod +a` (non-blocking read ACL to verify ACL preservation).
     let acl_status = Command::new("/bin/chmod")
         .args(["+a", "everyone allow read,readattr", p.to_str().unwrap()])
         .status()
         .unwrap();
     assert!(acl_status.success(), "chmod +a failed");
 
-    // Open in workspace, edit Title, save!
+    // Open in workspace, edit Title, save.
     let mut ws = Workspace::new();
     let rep = ws.add_files(&[p.clone()]);
     let id = rep.added_ids[0];
     ws.build_snapshot_for_entry(id, None).unwrap();
 
-    // T8: Even if Finder tags / xattr change externally AFTER snapshot while MP3 bytes stay identical,
-    // LIVE attributes must be preserved!
+    // T8: Even if Finder tags / xattr change externally after snapshot while MP3 bytes stay identical,
+    // live attributes must be preserved.
     set_xattr("user.retag.live_update", b"added-after-open");
 
     ws.type_field(id, FormField::Title, "After");
     save_and_verify_ok(&mut ws, id);
 
-    // Verify ALL attributes survived!
+    // Verify all attributes survived.
     let new_meta = std::fs::metadata(&p).unwrap();
     assert_eq!(new_meta.permissions().mode() & 0o777, 0o640);
     let new_crtime = retag::fs_macos::get_crtime(&p).unwrap();
@@ -111,7 +111,7 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
     let ls_txt = String::from_utf8_lossy(&ls_out.stdout);
     assert!(ls_txt.contains("everyone allow read,readattr"), "ACL lost after replace: {ls_txt}");
 
-    // 5. Verify replacement failure (e.g. `everyone deny delete` ACL) leaves original & metadata completely intact!
+    // 5. Verify replacement failure (e.g. `everyone deny delete` ACL) leaves original & metadata completely intact.
     let deny_status = Command::new("/bin/chmod")
         .args(["+a", "everyone deny delete", p.to_str().unwrap()])
         .status()
@@ -124,13 +124,13 @@ fn t8_macos_apfs_safe_replace_preserves_crtime_mode_acl_finder_tags_xattrs_and_u
     assert_eq!(fail_rep.errors.len(), 1);
     assert!(fail_rep.saved.is_empty());
     assert_eq!(read_file_bytes(&p), bytes_before_fail, "original must remain intact on replace error");
-    // T10: WriteError does NOT become InputError, draft is preserved!
+    // T10: WriteError does not become InputError, draft is preserved.
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     assert_eq!(ws.entry(id).unwrap().status_badge().text, "Ошибка записи");
     assert_eq!(ws.entry(id).unwrap().analysis.as_ref().unwrap().title.as_deref(), Some("Should Fail"));
 
-    // Task 02 §1.5: NO hidden .retag-tmp-* / .retag-bak-* files left behind after deny-delete failure,
-    // AND original file still keeps its exact permissions & deny-delete ACL untouched!
+    // Task 02 §1.5: no hidden .retag-tmp-* / .retag-bak-* files left behind after deny-delete failure,
+    // and original file still keeps its exact permissions & deny-delete ACL untouched.
     let leftover: Vec<String> = std::fs::read_dir(&dir.path)
         .unwrap()
         .filter_map(|e| e.ok())
@@ -212,7 +212,7 @@ fn t8_symlink_and_hardlink_rejected_including_late_hardlink_before_save() {
     let sym_id = rep.added_ids[0];
     assert_eq!(ws.entry(sym_id).unwrap().readiness(), ReadinessKind::Unsupported);
 
-    // 2. Hardlink created AFTER open and BEFORE save -> rejected at save time without breaking link!
+    // 2. Hardlink created after open and before save -> rejected at save time without breaking link.
     let h1 = dir.write_file("hard1.mp3", &data);
     let mut ws2 = Workspace::new();
     let h1_id = ws2.add_files(&[h1.clone()]).added_ids[0];
@@ -226,7 +226,7 @@ fn t8_symlink_and_hardlink_rejected_including_late_hardlink_before_save() {
     let srep = ws2.execute_save_plan(&plan, None);
     assert_eq!(srep.unsupported.len(), 1);
     assert_eq!(ws2.entry(h1_id).unwrap().readiness(), ReadinessKind::Unsupported);
-    // Original content untouched & hardlink intact!
+    // Original content untouched & hardlink intact.
     assert_eq!(read_file_bytes(&h1), data);
     assert_eq!(read_file_bytes(&h2), data);
 }
@@ -261,7 +261,7 @@ fn t8_t9_external_modification_and_both_reload_modes() {
     )
     .unwrap();
 
-    // External program modifies Album & Artist on disk!
+    // External program modifies Album & Artist on disk.
     let mut ext = make_v24_tag(
         &[
             make_v24_frame("TIT2", [0, 0], &text_payload_utf8("External Title")),
@@ -276,7 +276,7 @@ fn t8_t9_external_modification_and_both_reload_modes() {
     ext.extend_from_slice(&sample_mp3_audio());
     std::fs::write(&p, &ext).unwrap();
 
-    // Attempt save -> ExternallyModified, skipped, external file NOT overwritten!
+    // Attempt save -> ExternallyModified, skipped, external file not overwritten.
     let plan = ws.build_save_plan(&[id], &HashSet::new());
     let rep = ws.execute_save_plan(&plan, None);
     assert_eq!(rep.skipped.len(), 1);
@@ -288,10 +288,10 @@ fn t8_t9_external_modification_and_both_reload_modes() {
     let e = ws.entry(id).unwrap();
     assert_eq!(e.readiness(), ReadinessKind::Ready);
     let an = e.analysis.as_ref().unwrap();
-    assert_eq!(an.title.as_deref(), Some("My Edited Title")); // Manual edit wins!
-    assert_eq!(an.track_display.as_deref(), Some("05")); // Calculated track kept!
-    assert_eq!(an.album.as_deref(), Some("External Album")); // Untouched field from new file!
-    assert_eq!(an.artists, vec!["External Artist"]); // Untouched field from new file!
+    assert_eq!(an.title.as_deref(), Some("My Edited Title")); // Manual edit wins.
+    assert_eq!(an.track_display.as_deref(), Some("05")); // Calculated track kept.
+    assert_eq!(an.album.as_deref(), Some("External Album")); // Untouched field from new file.
+    assert_eq!(an.artists, vec!["External Artist"]); // Untouched field from new file.
     save_and_verify_ok(&mut ws, id);
 
     // Mode 2: "Перечитать и отбросить мои правки"
@@ -319,22 +319,22 @@ fn t9_limit_1000_atomic_and_dedup_and_folder_scan_and_sorting_and_autonumber() {
 
     let mut ws = Workspace::new();
     let r1 = ws.add_folder(&dir.path.join("folder"), false);
-    assert_eq!(r1.added_ids.len(), 2); // a.mp3 and B.MP3 only (not empty.mp3, not sub/c.mp3, not symdir/d.mp3!)
+    assert_eq!(r1.added_ids.len(), 2); // a.mp3 and B.MP3 only (not empty.mp3, not sub/c.mp3, not symdir/d.mp3).
     assert!(r1.skipped.iter().any(|s| s.path.ends_with("empty.mp3")));
 
-    // Adding same physical file again via different path spelling does NOT duplicate!
+    // Adding same physical file again via different path spelling does not duplicate.
     let alt_spelling = dir.path.join("folder/./a.mp3");
     let r_dup = ws.add_files(&[alt_spelling, f1.clone()]);
     assert_eq!(r_dup.added_ids.len(), 0);
     assert_eq!(r_dup.duplicates_skipped, 2);
 
-    // Recursive folder scan adds sub/c.mp3, skips duplicates, NEVER follows symdir!
+    // Recursive folder scan adds sub/c.mp3, skips duplicates, never follows symdir.
     let r2 = ws.add_folder(&dir.path.join("folder"), true);
     assert_eq!(r2.added_ids.len(), 1);
     assert_eq!(ws.entries.len(), 3);
     assert!(!ws.entries.iter().any(|e| e.file_name == "d.mp3"));
 
-    // 2. Stable numeric sorting (2, 02, 10) + manual Up/Down + autonumber with disc reset!
+    // 2. Stable numeric sorting (2, 02, 10) + manual Up/Down + autonumber with disc reset.
     let id0 = ws.entries[0].id;
     let id1 = ws.entries[1].id;
     let id2 = ws.entries[2].id;
@@ -346,11 +346,11 @@ fn t9_limit_1000_atomic_and_dedup_and_folder_scan_and_sorting_and_autonumber() {
     ws.type_field(id2, FormField::Disc, "");
 
     ws.sort_by(SortColumn::Track, true);
-    // 2 and 02 keep their relative order (id1 then id2), and 10 comes AFTER both!
+    // 2 and 02 keep their relative order (id1 then id2), and 10 comes after both.
     let order: Vec<u64> = ws.entries.iter().map(|e| e.id).collect();
     assert_eq!(order, vec![id1, id2, id0]);
 
-    // Move [id2, id0] UP -> becomes [id2, id0, id1], switching to Manual mode!
+    // Move [id2, id0] up -> becomes [id2, id0, id1], switching to Manual mode.
     ws.move_selected(&[id2, id0], MoveDirection::Up);
     assert_eq!(ws.sort_mode, SortMode::Manual);
     let order2: Vec<u64> = ws.entries.iter().map(|e| e.id).collect();
@@ -368,12 +368,12 @@ fn t9_limit_1000_atomic_and_dedup_and_folder_scan_and_sorting_and_autonumber() {
         },
     )
     .unwrap();
-    // Each of the 3 files is in a distinct disc group (empty, disc 2, disc 1) -> all get 1/1!
+    // Each of the 3 files is in a distinct disc group (empty, disc 2, disc 1) -> all get 1/1.
     for id in order2 {
         assert_eq!(ws.entry(id).unwrap().analysis.as_ref().unwrap().track_display.as_deref(), Some("1/1"));
     }
 
-    // Without reset_per_disc -> 1/3, 2/3, 3/3 in current visible order!
+    // Without reset_per_disc -> 1/3, 2/3, 3/3 in current visible order.
     let vis: Vec<u64> = ws.entries.iter().map(|e| e.id).collect();
     ws.apply_autonumber(
         &vis,
@@ -407,11 +407,11 @@ fn t9_limit_990_plus_11_cancels_atomically_and_990_plus_10_plus_dups_succeeds() 
     let mut ws = Workspace::new();
     let r990 = ws.add_files(&paths_990);
     assert_eq!(r990.added_ids.len(), 990);
-    // Add draft to first file to verify drafts survive cancelled batch!
+    // Add draft to first file to verify drafts survive cancelled batch.
     let first_id = r990.added_ids[0];
     ws.type_field(first_id, FormField::Title, "Preserved Draft");
 
-    // Try adding 11 new files -> 990 + 11 = 1001 > 1000 -> ENTIRE batch cancelled!
+    // Try adding 11 new files -> 990 + 11 = 1001 > 1000 -> entire batch cancelled.
     let r_over = ws.add_files(&paths_11);
     assert!(r_over.limit_exceeded);
     assert!(r_over.added_ids.is_empty());
@@ -421,7 +421,7 @@ fn t9_limit_990_plus_11_cancels_atomically_and_990_plus_10_plus_dups_succeeds() 
         Some("Preserved Draft")
     );
 
-    // Add 10 new files + 5 duplicates -> duplicates don't consume limit -> exactly 1,000!
+    // Add 10 new files + 5 duplicates -> duplicates don't consume limit -> exactly 1,000.
     let mut mix = paths_11[..10].to_vec();
     mix.extend_from_slice(&paths_990[..5]);
     let r_ok = ws.add_files(&mix);
@@ -437,7 +437,7 @@ fn t9_100_file_typical_group_and_clean_group_and_mixed_rules_and_inspector() {
     let audio = sample_mp3_audio();
 
     // 1. Typical group of 100 MP3s: v2.3/v2.4 + optional ID3v1, 3 vs 3/12, 2020 vs 2020-02-29,
-    //    CP1251 v1 against Unicode v2, genre 255, Lennon/McCartney, TIT1/TSSE/URL/SYLT/MCDI!
+    //    CP1251 v1 against Unicode v2, genre 255, Lennon/McCartney, TIT1/TSSE/URL/SYLT/MCDI.
     let mut paths = Vec::new();
     for i in 0..100 {
         let mut frames = vec![
@@ -483,12 +483,12 @@ fn t9_100_file_typical_group_and_clean_group_and_mixed_rules_and_inspector() {
         ws.build_snapshot_for_entry(id, None).unwrap();
     }
     let plan = ws.build_save_plan(&ids, &HashSet::new());
-    // Opens ONE summary, ALL 100 files are Ready immediately (zero conflicts/encoding prompts!) -> 2 clicks!
+    // Opens one summary, all 100 files are Ready immediately (zero conflicts/encoding prompts) -> 2 clicks.
     assert!(plan.requires_summary);
     assert_eq!(plan.ready_to_write_ids.len(), 100);
     assert!(plan.not_ready_ids.is_empty());
 
-    // 2. Mixed group: 9 clean v2.4 + 1 manual 13/12 -> NO summary, ready=9, skip=1!
+    // 2. Mixed group: 9 clean v2.4 + 1 manual 13/12 -> no summary, ready=9, skip=1.
     let mut clean_paths = Vec::new();
     for i in 0..10 {
         let mut d = make_v24_tag(
@@ -509,13 +509,13 @@ fn t9_100_file_typical_group_and_clean_group_and_mixed_rules_and_inspector() {
     }
     ws_c.type_field(cids[9], FormField::Track, "13/12");
     let cplan = ws_c.build_save_plan(&cids, &HashSet::new());
-    assert!(!cplan.requires_summary); // InputError does NOT open summary!
+    assert!(!cplan.requires_summary); // InputError does not open summary.
     assert_eq!(cplan.ready_to_write_ids.len(), 9);
     assert_eq!(cplan.not_ready_ids, vec![cids[9]]);
 
-    // 3. Disk inspector ("Все данные файла") shows actual disk data, NOT unsaved draft!
+    // 3. Disk inspector ("Все данные файла") shows actual disk data, not unsaved draft.
     let insp = ws_c.inspect_file_from_disk(cids[0]).unwrap();
-    assert!(insp.blocks[0].frames.iter().all(|f| f.id != "TALB")); // "New Album" draft NOT on disk!
+    assert!(insp.blocks[0].frames.iter().all(|f| f.id != "TALB")); // "New Album" draft not on disk.
     save_and_verify_ok(&mut ws_c, cids[0]);
     let insp_after = ws_c.inspect_file_from_disk(cids[0]).unwrap();
     assert!(insp_after.blocks[0].frames.iter().any(|f| f.id == "TALB" && f.value == "New Album"));

@@ -93,7 +93,7 @@ pub fn parse_id3v1(bytes: &[u8], offset: u64) -> Option<Id3v1Tag> {
         return None;
     }
 
-    // Product rule: exact `TAG` + 125 zero bytes is reliably empty and does NOT produce Blues!
+    // Product rule: exact `TAG` + 125 zero bytes is reliably empty and does not produce Blues.
     let all_125_zero = bytes[3..128].iter().all(|&b| b == 0x00);
     if all_125_zero {
         return Some(Id3v1Tag {
@@ -136,7 +136,7 @@ pub fn parse_id3v1(bytes: &[u8], offset: u64) -> Option<Id3v1Tag> {
     let genre = genre_from_id3v1_byte(genre_byte);
 
     // Reliably empty Case A: all text fields empty, no track, genre == 255.
-    // Note: Spaces-only text fields + genre == 0 is NOT all_125_zero, so genre == Some("Blues")
+    // Note: Spaces-only text fields + genre == 0 is not all_125_zero, so genre == Some("Blues")
     // and is_reliably_empty == false.
     let is_reliably_empty = title.is_none()
         && artist.is_none()

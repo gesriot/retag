@@ -3,8 +3,8 @@
 //! Key guarantees:
 //! - Strict synchsafe validation and header/footer matching (no guessing boundaries).
 //! - ID3v2.2/v2.3 tag-level unsync stripped once before frame parsing.
-//! - ID3v2.4 frame slicing on raw sizes first, then single-pass per-frame unsync removal
-//!   (no double-un-unsyncing of `FF 00 00`!) and strict synchsafe DLI verification.
+//! - ID3v2.4 uses raw frame sizes for slicing. Undo unsynchronization once per frame
+//!   (`FF 00 00` becomes `FF 00`) and verify the synchsafe DLI.
 //! - Zero-bloat streaming for large binary frames (`APIC`, `PIC`, `GEOB`, `PRIV`, opaque)
 //!   via `BlobData::FileSlice` so 1,000 files × 1 MB artwork uses minimal RAM.
 //! - Full structural validation for `T*`/`W*`/`GRP1`, `COMM`, `USLT`, `SYLT`, `APIC`/`PIC`,
@@ -365,12 +365,12 @@ pub enum ParsedFrameContent {
         counter_bytes: Vec<u8>,
         raw_payload: BlobData,
     },
-    /// `MCDI` / `MCI` music CD identifier (depends on TRCK!).
+    /// `MCDI` / `MCI` music CD identifier (depends on TRCK).
     Mcdi {
         toc: BlobData,
     },
     /// `GEOB` / `GEO` general encapsulated object (opaque logical payload preserved;
-    /// description extracted ONLY for uniqueness key checking, internal encoding NOT rewritten!).
+    /// description extracted only for uniqueness key checking, internal encoding not rewritten).
     Geob {
         description_key: Option<String>,
         mime_preview: String,
@@ -412,7 +412,7 @@ pub struct RawId3v2Frame {
     pub frame_index: usize,
     pub raw_frame_offset: u64,
     pub raw_frame_len: usize,
-    /// Exact on-disk start/raw length of payload data AFTER frame header and valid v2.4 DLI bytes.
+    /// Exact on-disk start/raw length of payload data after frame header and valid v2.4 DLI bytes.
     pub payload_data_offset: Option<u64>,
     pub payload_data_raw_len: Option<usize>,
     pub payload_strip_unsync: bool,
@@ -422,7 +422,7 @@ pub struct RawId3v2Frame {
     pub exact_v24_header: Option<[u8; 10]>,
     /// Exact original logical payload (after single-pass unsync & DLI removal) stored whenever
     /// `status_flags.read_only` is set, so read-only payload integrity is enforced byte-for-byte
-    /// without extra RAM overhead on normal non-read-only frames!
+    /// without extra RAM overhead on normal non-read-only frames.
     #[serde(default)]
     pub readonly_logical_payload: Option<BlobData>,
     pub content: ParsedFrameContent,
@@ -527,7 +527,7 @@ fn is_valid_frame_id_3(bytes: &[u8; 3]) -> bool {
 }
 
 /// Complete standard ID3v2.2 -> ID3v2.4 frame ID mapping table.
-/// Unlisted v2.2 IDs return None and are NOT mechanically padded to 4 letters!
+/// Unlisted v2.2 IDs return None and are not mechanically padded to 4 letters.
 pub fn map_v22_to_v24_id(id3: &str) -> Option<&'static str> {
     match id3 {
         "TT2" => Some("TIT2"),
@@ -620,7 +620,7 @@ pub fn is_dependent_frame(id: &str) -> bool {
 }
 
 /// Check if an ID3v2 frame ID falls under the parsed text/URL/known-structure rules
-/// (NEVER allowed to be treated as opaque passthrough in v2.4).
+/// (never allowed to be treated as opaque passthrough in v2.4).
 fn is_general_text_id(id: &str) -> bool {
     (id.starts_with('T') && id != "TXXX" && id != "TIPL" && id != "TMCL" && id != "IPLS")
         || id == "GRP1"
@@ -839,7 +839,7 @@ fn parse_id3v2_from_header<R: Read + Seek>(
                 false,
                 false,
                 false,
-                (flags & 0x7F) != 0, // bit 6 = v2.2 compression (unsupported!), bits 5..0 unknown
+                (flags & 0x7F) != 0, // bit 6 = v2.2 compression (unsupported), bits 5..0 unknown
             ),
             Id3v2Version::V2_3 => (
                 (flags & 0x80) != 0,
@@ -877,7 +877,7 @@ fn parse_id3v2_from_header<R: Read + Seek>(
         }
     }
 
-    // Parse body!
+    // Parse body.
     let mut block = Id3v2Block {
         version,
         revision,
@@ -956,7 +956,7 @@ fn parse_id3v2_from_header<R: Read + Seek>(
         parse_frames_in_memory(&mut block, &logical_body[..end], frames_start);
     } else {
         // Stream frames directly from reader so large embedded cover art (1 MB+ × 1,000 files)
-        // never stays in RAM!
+        // never stays in RAM.
         let padding = declared_padding.unwrap_or(0);
         let end = body_size - padding;
         if padding > 0 && !verify_all_zeros(reader, body_file_offset + end as u64, padding)? {
@@ -1353,7 +1353,7 @@ fn parse_frames_streaming<R: Read + Seek>(
         let strip_unsync_v24 =
             block.version == Id3v2Version::V2_4 && (block.has_unsync || format_flags.unsync);
 
-        // Stream-parse huge binary frames (> 16 KiB) without buffering full image/object in RAM!
+        // Stream-parse huge binary frames (> 16 KiB) without buffering full image/object in RAM.
         let target_id_opt = map_id_to_v24(block.version, &id_str);
 
         let frame = if format_flags.has_unsupported() {
@@ -1492,7 +1492,7 @@ fn verify_all_zeros<R: Read + Seek>(
 }
 
 /// Stream-hash a slice from disk (optionally applying single-pass unsync removal on the fly)
-/// without keeping the slice in RAM!
+/// without keeping the slice in RAM.
 fn stream_hash_slice<R: Read + Seek>(
     reader: &mut R,
     file_offset: u64,
@@ -1553,8 +1553,9 @@ fn is_streamable_binary_frame(target_id: Option<&str>, ver: Id3v2Version) -> boo
     }
 }
 
-/// Extract v2.4 logical payload: validate & strip 4-byte synchsafe DLI (if present),
-/// then undo unsync EXACTLY ONCE (if `strip_unsync`), then verify decoded length == DLI!
+/// Read the optional four-byte synchsafe DLI and strip it from the v2.4 payload.
+/// If `strip_unsync` is set, undo unsynchronization exactly once before checking
+/// the decoded length against the DLI.
 fn extract_v24_logical_payload(
     raw_data: &[u8],
     has_dli: bool,
@@ -1672,7 +1673,7 @@ fn parse_large_frame_streaming<R: Read + Seek>(
             (None, payload_file_offset, raw_payload_len)
         };
 
-    // Stream-hash full logical payload to check DLI and build BlobData::FileSlice!
+    // Stream-hash full logical payload to check DLI and build BlobData::FileSlice.
     let full_blob = stream_hash_slice(reader, data_start_offset, data_raw_len, strip_unsync_v24)?;
     if let Some(expected) = expected_dli {
         if full_blob.logical_len() != expected {

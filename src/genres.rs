@@ -216,7 +216,7 @@ pub struct ParsedGenre {
     /// Stored/display string value (e.g. "Rock", "Remix", "200", "Progressive Metal").
     pub value: String,
     /// UI-only hint when a numeric genre code 192..=254 was encountered.
-    /// NEVER written to TCON or any extra frame.
+    /// Never written to TCON or any extra frame.
     pub unknown_code: bool,
 }
 
@@ -309,7 +309,7 @@ fn parse_v23_tcon_string(s: &str) -> Vec<ParsedGenre> {
                 i += 2 + close_rel;
                 continue;
             } else {
-                // Unknown/non-reference parenthesized text, e.g. "(Live)" — do not drop!
+                // Unknown/non-reference parenthesized text, e.g. "(Live)" — do not drop.
                 break;
             }
         } else {

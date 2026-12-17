@@ -1,6 +1,6 @@
 //! Comprehensive Task 03 core data-integrity tests (§2.1–2.5):
 //! - End-to-end verification of `before.bin` sample copy (1-click Album edit preserving TDRC, TXXX RG, read-only TSSE)
-//! - Intentional omission/truncation/duplication/read-only-mutation stopped BEFORE replace by source accounting verifier
+//! - Intentional omission/truncation/duplication/read-only-mutation stopped before replace by source accounting verifier
 //! - Equivalent merges vs conflicts for PCNT, SYLT (order & timestamps), TIPL/TMCL (order), TIT2 visible previews,
 //!   reopen after choosing candidate #2, `accept_proposed_conflicts`, untouched mtime & drafts on skip
 //! - Multi-value dates, numbers (`TRCK`), legacy `TYER`, `APEv2` ReplayGain edge cases
@@ -51,7 +51,7 @@ fn before_bin_copy_album_edit_preserves_tdrc_replaygain_and_readonly_tsse_byte_f
     ws.build_snapshot_for_entry(id, None).unwrap();
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
-    // Edit ONLY Album -> 1-click save without Summary!
+    // Edit only Album -> 1-click save without Summary.
     ws.type_field(id, FormField::Album, "Album");
     let plan = ws.build_save_plan(&[id], &HashSet::new());
     assert!(!plan.requires_summary, "Clean v2.4 before.bin with multi-value TDRC/RG + valid UTF-8 read-only TSSE should save cleanly in 1 click!");
@@ -60,7 +60,7 @@ fn before_bin_copy_album_edit_preserves_tdrc_replaygain_and_readonly_tsse_byte_f
     let srep = ws.execute_save_plan(&plan, None);
     assert_eq!(srep.saved.len(), 1, "errors: {:?}", srep.errors);
 
-    // Independently check exact bytes on disk!
+    // Independently check exact bytes on disk.
     let saved = fs::read(&copy_path).unwrap();
     let expected_tdrc = make_v24_frame("TDRC", [0, 0], b"\x032020\x002021");
     let expected_txxx = make_v24_frame(
@@ -82,7 +82,7 @@ fn before_bin_copy_album_edit_preserves_tdrc_replaygain_and_readonly_tsse_byte_f
         );
     }
 
-    // Run auditor's independent verify_sample.py if present -> MUST exit 0 ("Изменён только альбом")!
+    // Run auditor's independent verify_sample.py if present -> must exit 0 ("Изменён только альбом").
     let verify_py = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("dist/retag-audit-03/verify_sample.py");
     if verify_py.exists() {
@@ -129,7 +129,7 @@ fn source_accounting_stops_save_before_replace_on_intentional_omission_or_corrup
     ws.type_field(id, FormField::Album, "Album");
     let orig_mtime = fs::metadata(&path).unwrap().modified().unwrap();
 
-    // Prepare a real save job, then test 5 intentional plan corruptions!
+    // Prepare a real save job, then test 5 intentional plan corruptions.
     let base_job = ws.prepare_save_job(id, None).unwrap();
     // Reset Saving state on entry so we only test execute_prepared_save_job directly
     let mut corruptions: Vec<(&str, Vec<OutputFrame>)> = Vec::new();
@@ -213,7 +213,7 @@ fn source_accounting_stops_save_before_replace_on_intentional_omission_or_corrup
         );
     }
 
-    // Valid unmodified job succeeds cleanly!
+    // Valid unmodified job succeeds cleanly.
     let exec_ok = Workspace::execute_prepared_save_job(base_job);
     let outcome = ws.commit_save_result(exec_ok);
     assert!(matches!(outcome, SaveOneOutcome::Saved));
@@ -223,7 +223,7 @@ fn source_accounting_stops_save_before_replace_on_intentional_omission_or_corrup
 fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second_choice() {
     let dir = TempTestDir::new("task03-conflicts-detail");
 
-    // 1. Identical PCNT copies across two blocks -> merged cleanly, single PCNT emitted!
+    // 1. Identical PCNT copies across two blocks -> merged cleanly, single PCNT emitted.
     let pcnt5 = make_v24_frame("PCNT", [0, 0], &[0, 0, 0, 5]);
     let same_pcnt_bytes = [v24_tag(&[pcnt5.clone()]), v24_tag(&[pcnt5.clone()]), sample_mp3_audio()].concat();
     let (p_same, mut ws_same, id_same) = write_and_add_one(&dir, "same_pcnt.mp3", &same_pcnt_bytes);
@@ -240,7 +240,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
     assert_eq!(pcnt_frames.len(), 1, "Identical PCNT copies must merge into ONE PCNT!");
 
     // 2. Visible difference in Summary previews for "A / B" vs ["A", "B"], untouched mtime & draft when unresolved,
-    //    then choose 2nd candidate, write, and REOPEN to verify exact 2-value list!
+    //    then choose 2nd candidate, write, and reopen to verify exact 2-value list.
     let t_one = txt("TIT2", "A / B");
     let t_two = txt("TIT2", "A\0B");
     let orig = [v24_tag(&[t_one]), v24_tag(&[t_two.clone()]), sample_mp3_audio()].concat();
@@ -265,7 +265,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
         "Even similar-looking single vs multi-value candidates MUST have visibly distinct previews!"
     );
 
-    // Attempt save without resolving -> skipped, bytes & mtime untouched, draft preserved!
+    // Attempt save without resolving -> skipped, bytes & mtime untouched, draft preserved.
     let plan = ws_tit.build_save_plan(&[id_tit], &HashSet::new());
     let rep = ws_tit.execute_save_plan(&plan, None);
     assert!(rep.saved.is_empty());
@@ -276,7 +276,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
         FieldEdit::Set("KeepDraft".into())
     );
 
-    // Choose 2nd candidate (["A", "B"]), save, and reopen in fresh Workspace!
+    // Choose 2nd candidate (["A", "B"]), save, and reopen in fresh Workspace.
     ws_tit.resolve_conflict(id_tit, &conf.id, 1);
     save_and_verify_ok(&mut ws_tit, id_tit);
     let mut f2 = File::open(&p_tit).unwrap();
@@ -293,7 +293,7 @@ fn conflicts_equivalent_merges_visible_previews_priority_and_reopen_after_second
         panic!("Expected Text TIT2");
     }
 
-    // 3. Differing TIPL pair order -> blocking conflict, explicit `accept_proposed_conflicts` resolves it!
+    // 3. Differing TIPL pair order -> blocking conflict, explicit `accept_proposed_conflicts` resolves it.
     let tipl_ab = txt("TIPL", "role1\0Alice\0role2\0Bob");
     let tipl_ba = txt("TIPL", "role2\0Bob\0role1\0Alice");
     let ord_bytes = [v24_tag(&[tipl_ab.clone()]), v24_tag(&[tipl_ba]), sample_mp3_audio()].concat();
@@ -318,12 +318,12 @@ fn multivalue_dates_numbers_and_legacy_tyer_are_never_silently_truncated() {
     ws.type_field(id, FormField::Year, "");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
-    // 2. Multi-value TRCK ("3\012") MUST NOT silently become "3 / 12" or drop "12"
+    // 2. Multi-value TRCK ("3\012") must not silently become "3 / 12" or drop "12"
     let mv_trck = v24_song(&[txt("TRCK", "3\012")]);
     let (_, ws_tr, id_tr) = write_and_add_one(&dir, "mv_trck.mp3", &mv_trck);
     assert_eq!(ws_tr.entry(id_tr).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
-    // 3. Multi-value legacy TYER ("2020\02021") in v2.3 creates blocking date conflict!
+    // 3. Multi-value legacy TYER ("2020\02021") in v2.3 creates blocking date conflict.
     let tyer_mv = make_v23_tag(
         &[make_v23_frame("TYER", [0, 0], b"\x002020\x002021")],
         false,
@@ -333,7 +333,7 @@ fn multivalue_dates_numbers_and_legacy_tyer_are_never_silently_truncated() {
     let (_, ws_ty, id_ty) = write_and_add_one(&dir, "mv_tyer.mp3", &[tyer_mv, sample_mp3_audio()].concat());
     assert_eq!(ws_ty.entry(id_ty).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
-    // 4. Multi-value TDRC vs single TDRC across two blocks -> blocking conflict!
+    // 4. Multi-value TDRC vs single TDRC across two blocks -> blocking conflict.
     let d_two = [v24_tag(&[txt("TDRC", "2020\02021")]), v24_tag(&[txt("TDRC", "2020")]), sample_mp3_audio()].concat();
     let (_, ws_d2, id_d2) = write_and_add_one(&dir, "tdrc_conflict.mp3", &d_two);
     assert_eq!(ws_d2.entry(id_d2).unwrap().readiness(), ReadinessKind::NeedsDecision);
@@ -343,7 +343,7 @@ fn multivalue_dates_numbers_and_legacy_tyer_are_never_silently_truncated() {
 fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
     let dir = TempTestDir::new("task03-ro-edges");
 
-    // 1. Read-only v2.3 UTF-16 TIT2 (only tag in file): blocked until excluded, then P0 full-clear detected!
+    // 1. Read-only v2.3 UTF-16 TIT2 (only tag in file): blocked until excluded, then P0 full-clear detected.
     let ro_v23_tit2 = make_v23_tag(
         &[make_v23_frame("TIT2", [0x20, 0], &text_payload_utf16_le("Только чтение"))],
         false,
@@ -359,7 +359,7 @@ fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
         "Excluding the last meaningful read-only frame MUST still trigger P0 full-clear protection!"
     );
 
-    // 2. Read-only v2.4 Latin-1 (encoding=0) TIT2: blocked (cannot silently change 0x00 -> 0x03!)
+    // 2. Read-only v2.4 Latin-1 (encoding=0) TIT2: blocked (cannot silently change 0x00 -> 0x03).
     let ro_v24_l1 = v24_song(&[make_v24_frame("TIT2", [0x10, 0], b"\x00AsciiTitle")]);
     let (p2, mut ws2, id2) = write_and_add_one(&dir, "ro_l1.mp3", &ro_v24_l1);
     ws2.type_field(id2, FormField::Album, "Album");
@@ -368,7 +368,7 @@ fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
     assert!(rep2.saved.is_empty() && fs::read(&p2).unwrap() == ro_v24_l1);
 
     // 3. Read-only v2.4 TSSE with DLI + unsync (valid UTF-8 logical payload `b"\x03Google\0"`):
-    //    wrapper rebuilt without unsync/DLI while preserving read_only=true & exact logical payload!
+    //    wrapper rebuilt without unsync/DLI while preserving read_only=true & exact logical payload.
     let logical = b"\x03Google\x00";
     let mut dli_payload = encode_synchsafe(logical.len() as u32).to_vec();
     dli_payload.extend_from_slice(logical);
@@ -380,7 +380,7 @@ fn readonly_p0_protection_wrapper_rebuild_and_tcom_slash_guard() {
     let expected_tsse = make_v24_frame("TSSE", [0x10, 0], logical);
     assert!(saved3.windows(expected_tsse.len()).any(|w| w == expected_tsse.as_slice()));
 
-    // 4. Read-only v2.3 TCOM with "Bach/Handel": apply_slash_split returns Err!
+    // 4. Read-only v2.3 TCOM with "Bach/Handel": apply_slash_split returns Err.
     let ro_tcom = make_v23_tag(
         &[make_v23_frame("TCOM", [0x20, 0], b"\x00Bach/Handel")],
         false,
@@ -402,13 +402,13 @@ fn reload_independent_languages_and_real_collision_persistence() {
     ws.edit_extra_item(id, "COMM:und:", FieldEdit::Set(ExtraEditValue::CommentText("my und".into())));
     ws.edit_extra_item(id, "USLT:rus:", FieldEdit::Set(ExtraEditValue::LyricsText("rus lyrics".into())));
 
-    // External edit adds COMM:deu: and changes TIT2 -> NO collision with COMM:und: or USLT:rus:!
+    // External edit adds COMM:deu: and changes TIT2 -> no collision with COMM:und: or USLT:rus:.
     let deu_comm = make_v24_frame("COMM", [0, 0], &comm_payload_utf8("deu", "", "deutsch"));
     fs::write(&p, v24_song(&[eng_comm.clone(), deu_comm.clone(), eng_uslt.clone(), txt("TIT2", "Ext")])).unwrap();
     ws.reload_reapply_edits(id).unwrap();
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
-    // Now external edit ACTUALLY adds COMM:und: -> real collision, MUST become NeedsDecision & survive 2nd reload!
+    // Now external edit actually adds COMM:und: -> real collision, must become NeedsDecision & survive 2nd reload.
     let ext_und = make_v24_frame("COMM", [0, 0], &comm_payload_utf8("und", "", "ext und"));
     fs::write(&p, v24_song(&[eng_comm, deu_comm, ext_und, eng_uslt, txt("TIT2", "Ext2")])).unwrap();
     ws.reload_reapply_edits(id).unwrap();

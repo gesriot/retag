@@ -157,13 +157,13 @@ pub struct SavePlan {
     pub excluded_ids: Vec<u64>,        // E
     pub full_clear_ids: Vec<u64>,      // Subset of M turning meaningful source data into P0
     pub not_ready_reasons: Vec<(u64, String, String)>, // (id, file_name, reason)
-    /// Frozen per-file version/snapshot anchors captured when the plan was constructed so stale
-    /// plans can NEVER execute mutated drafts or unexpected full clears.
+    /// Per-file versions and snapshots captured when the plan was built. A stale plan
+    /// must be rejected before it can write a changed draft or clear additional files.
     #[serde(skip)]
     pub targets: HashMap<u64, FrozenTarget>,
 }
 
-/// Frozen per-file version anchor bound to a `SavePlan` / `FrozenSavePlan` (prevents TOCTOU draft/snapshot drift!).
+/// Versions used to detect draft or snapshot changes after a save plan was built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FrozenTarget {
     pub id: u64,
@@ -184,7 +184,7 @@ pub struct FrozenSavePlan {
     pub targets: HashMap<u64, FrozenTarget>,
 }
 
-/// Prepared save payload ready to be serialized & written OFF the workspace mutex.
+/// An owned payload for serialization and writing after releasing the workspace lock.
 #[derive(Debug, Clone)]
 pub struct PreparedSaveJob {
     pub id: u64,
@@ -207,7 +207,7 @@ pub struct ExecutedSaveJob {
     pub result: Result<(FileSnapshot, ScannedFile), ReplaceError>,
 }
 
-/// Mode for paginated raw inspection (distinguishing on-disk bytes from de-unsynced logical payload!).
+/// Select raw bytes on disk or logical payload bytes after undoing unsynchronization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RawInspectMode {
@@ -478,7 +478,7 @@ impl Default for Workspace {
 
 /// Expand a mixed list of dropped/picked files and folders into `(path, explicit_file_pick)` candidates
 /// under `DatalessGuard`, respecting `include_subfolders` and cancellation, without ever following
-/// symlink directories or materializing dataless directories!
+/// symlink directories or materializing dataless directories.
 pub fn expand_input_paths(
     paths: &[PathBuf],
     include_subfolders: bool,
@@ -543,7 +543,7 @@ pub fn expand_input_paths(
     (candidates, skipped)
 }
 
-/// Inspect and Phase-1 index a single candidate path COMPLETELY OFF the Workspace mutex!
+/// Inspect and index one candidate path without holding the workspace lock.
 /// Enforces `.mp3` case-insensitive extension, `DatalessGuard`, symlink/hardlink/dataless checks,
 /// MPEG presence check, and clean analysis.
 pub fn stage_candidate_path(path: &Path, explicit_file_pick: bool) -> StagePathOutcome {
@@ -668,10 +668,9 @@ pub fn stage_candidate_path(path: &Path, explicit_file_pick: bool) -> StagePathO
     }
 }
 
-/// Validate that a computed `FileSnapshot` strictly matches the Phase-1 indexed `FileEntry`:
-/// same physical identity, size, mtime, preserved boundaries, tag-regions SHA-256, and preserved-edges SHA-256!
-/// Note: changing only Finder xattrs on macOS updates `ctime` (NOT `mtime`) and leaves all MP3 bytes intact,
-/// so Finder-tag-only changes remain fully allowed while any byte or layout change is caught immediately!
+/// Compare the snapshot with the index using file identity, size, mtime, preserved
+/// boundaries and SHA-256 hashes of the tag regions and preserved edges.
+/// Changing Finder tags alone updates `ctime` while leaving `mtime` and MP3 bytes intact.
 pub fn validate_snapshot_against_entry(entry: &FileEntry, snap: &FileSnapshot) -> bool {
     let Some(ref sc) = entry.scanned else {
         return false;
@@ -713,14 +712,14 @@ impl Workspace {
     }
 
     /// Add individual files chosen by the user.
-    /// Enforces deduplication by `(dev, ino)` and atomic 1,000-file limit!
+    /// Enforces deduplication by `(dev, ino)` and atomic 1,000-file limit.
     pub fn add_files(&mut self, paths: &[PathBuf]) -> AddReport {
         let pairs: Vec<(PathBuf, bool)> = paths.iter().map(|p| (p.clone(), true)).collect();
         self.add_candidate_pairs(&pairs, Vec::new())
     }
 
     /// Add a folder with `include_subfolders` (default false).
-    /// Never follows symlink dirs and never materializes dataless dirs!
+    /// Never follows symlink dirs and never materializes dataless dirs.
     pub fn add_folder(&mut self, folder: &Path, include_subfolders: bool) -> AddReport {
         let scan = scan_folder_for_mp3_cancellable(folder, include_subfolders, None);
         let pairs: Vec<(PathBuf, bool)> = scan
@@ -731,14 +730,14 @@ impl Workspace {
         self.add_candidate_pairs(&pairs, scan.skipped)
     }
 
-    /// Add a mixed drop/selection of files and folders as ONE unified atomic operation!
+    /// Add a mixed drop/selection of files and folders as one unified atomic operation.
     pub fn add_mixed_paths(&mut self, paths: &[PathBuf], include_subfolders: bool) -> AddReport {
         let (pairs, skipped) = expand_input_paths(paths, include_subfolders, None);
         self.add_candidate_pairs(&pairs, skipped)
     }
 
     /// Commit a pre-staged batch of `StagedEntryData` into the workspace with deduplication by
-    /// `(dev, ino)` and atomic 1,000-file limit enforcement (used by both sync API and streaming GUI worker!).
+    /// `(dev, ino)` and atomic 1,000-file limit enforcement (used by both sync API and streaming GUI worker).
     pub fn commit_staged_entries(
         &mut self,
         staged_items: Vec<StagedEntryData>,
@@ -836,7 +835,7 @@ impl Workspace {
         let mut staged: Vec<StagedEntryData> = Vec::new();
 
         for (path, explicit) in pairs {
-            // Fast pre-dedup by lstat before scanning tags!
+            // Fast pre-dedup by lstat before scanning tags.
             if has_mp3_extension(path) {
                 if let Ok(st) = lstat_no_materialize(path) {
                     if !st.is_symlink && seen_ids.contains(&st.identity) {
@@ -914,7 +913,7 @@ impl Workspace {
     }
 
     /// Apply a snapshot computed asynchronously on a worker thread, rejecting stale generations
-    /// and verifying exact consistency with indexed tag regions, boundaries, and audio edges!
+    /// and verifying exact consistency with indexed tag regions, boundaries, and audio edges.
     pub fn apply_background_snapshot_for_gen(
         &mut self,
         id: u64,
@@ -924,7 +923,7 @@ impl Workspace {
         let Some(e) = self.entry_mut(id) else {
             return;
         };
-        // Ignore late results from an earlier content_generation (after reload/save)!
+        // Ignore late results from an earlier content_generation (after reload/save).
         if e.content_generation != expected_generation {
             return;
         }
@@ -935,7 +934,7 @@ impl Workspace {
                     e.snapshot = Some(snap);
                 } else {
                     // External modification between Phase-1 index and Phase-2 snapshot.
-                    // Keep draft intact, refuse to bind mismatched snapshot, mark ExternallyModified!
+                    // Keep the draft and mark the file as externally modified if the snapshot differs.
                     e.snapshot = None;
                     e.externally_modified = true;
                 }
@@ -963,7 +962,7 @@ impl Workspace {
         self.apply_background_snapshot_for_gen(id, generation, result);
     }
 
-    /// Remove entries from the working list (NEVER deletes files from disk!).
+    /// Remove entries from the working list while leaving the files on disk.
     pub fn remove_entries(&mut self, ids: &[u64]) {
         let set: HashSet<u64> = ids.iter().copied().collect();
         self.entries.retain(|e| !set.contains(&e.id));
@@ -995,7 +994,7 @@ impl Workspace {
     // Sorting & Manual Reordering
     // ========================================================================
 
-    /// Stable sort by column; numeric columns compare as numbers!
+    /// Stable sort by column; numeric columns compare as numbers.
     /// Does not rename files or modify tags.
     pub fn sort_by(&mut self, column: SortColumn, ascending: bool) {
         self.sort_mode = SortMode::Column { column, ascending };
@@ -1040,7 +1039,7 @@ impl Workspace {
     }
 
     /// Move selected rows up or down by 1 position, switching to Manual order
-    /// while preserving relative order of selected rows! Never runs autonumbering.
+    /// while preserving relative order of selected rows. Never runs autonumbering.
     pub fn move_selected(&mut self, selected_ids: &[u64], dir: MoveDirection) {
         if selected_ids.is_empty() || self.entries.len() <= 1 {
             return;
@@ -1311,8 +1310,7 @@ impl Workspace {
         (!analysis.decisions.iter().any(|issue| issue.id == decision_id)).then(|| target.into())
     }
 
-    /// Explicitly revert a draft edit on a basic field or front cover (e.g. "Оставить исходное значение"
-    /// for a read-only frame, preserving the valid original read-only frame intact!).
+    /// Revert a basic field or front cover edit to keep the original read-only frame.
     pub fn revert_basic_field_edit(&mut self, id: u64, fid: &str) {
         self.change_draft(id, |entry, effects| {
             Self::clear_basic_edit(&mut entry.edits, fid);
@@ -1322,7 +1320,7 @@ impl Workspace {
         });
     }
 
-    /// Explicitly revert a draft edit on an extra item (preserving the valid original read-only frame!).
+    /// Revert an extra item edit to keep the original read-only frame.
     pub fn revert_extra_edit(&mut self, id: u64, logical_key: &str) {
         self.change_draft(id, |entry, effects| {
             Self::discard_extra_value_draft(entry, logical_key);
@@ -1518,7 +1516,7 @@ impl Workspace {
     // ========================================================================
 
     /// Confirm each entry's heuristic suggested encoding for all currently shown unconfirmed
-    /// `PendingEncodingItem`s in `file_ids` (does NOT affect files added later!).
+    /// `PendingEncodingItem`s in `file_ids` (does not affect files added later).
     pub fn confirm_suggested_encodings(&mut self, file_ids: &[u64]) -> usize {
         let mut count = 0usize;
         for &id in file_ids {
@@ -1564,7 +1562,7 @@ impl Workspace {
             if let Some(ref a) = e.analysis {
                 for p in &a.pending_encodings {
                     if item_id.map(|t| t == p.id).unwrap_or(true) {
-                        // Only apply Utf8 if valid UTF-8 option exists!
+                        // Only apply Utf8 if valid UTF-8 option exists.
                         if p.analysis.options.iter().any(|o| o.encoding == enc) {
                             pairs.push((p.id.clone(), p.raw_sha256.clone()));
                         }
@@ -1583,7 +1581,7 @@ impl Workspace {
     }
 
     /// Accept the proposed source priority (index 0) for blocking ID3v2 / ReplayGain / FrontCover conflicts
-    /// in the explicitly shown `file_ids`. Does NOT delete unsupported frames or resolve format errors!
+    /// in the explicitly shown `file_ids`. Does not delete unsupported frames or resolve format errors.
     pub fn accept_proposed_priority_for_conflicts(&mut self, file_ids: &[u64]) -> usize {
         let mut count = 0usize;
         for &id in file_ids {
@@ -1616,7 +1614,7 @@ impl Workspace {
         count
     }
 
-    /// Choose a specific candidate index for a conflict on one file (works for blocking AND non-blocking ID3v1!).
+    /// Choose a specific candidate index for a conflict on one file (works for blocking and non-blocking ID3v1).
     pub fn resolve_conflict(&mut self, file_id: u64, conflict_id: &str, chosen_index: usize) {
         self.set_conflict_choice(file_id, conflict_id, chosen_index, true);
     }
@@ -1736,13 +1734,13 @@ impl Workspace {
             self.change_draft(file_id, |entry, _| {
                 if transferable {
                     if include {
-                        // Default state for transferable items is included=true; remove override!
+                        // Default state for transferable items is included=true; remove override.
                         entry.decisions.extra_transfer.remove(&lkey);
                     } else {
                         entry.decisions.extra_transfer.insert(lkey, (fp, false));
                     }
                 } else if req_excl {
-                    // For unsupported/alt/flag items: `include == false` means explicitly exclude/remove!
+                    // For unsupported/alt/flag items: `include == false` means explicitly exclude/remove.
                     if !include {
                         entry.decisions.explicit_exclusions.insert(extra_id.to_string(), fp);
                     } else {
@@ -1791,7 +1789,7 @@ impl Workspace {
     }
 
     /// Toggle transfer checkbox for an entire category across explicitly shown `file_ids`
-    /// without equalizing values across files!
+    /// without equalizing values across files.
     pub fn set_category_transfer(
         &mut self,
         file_ids: &[u64],
@@ -1922,7 +1920,7 @@ impl Workspace {
     // Unified Save Plan & Saving
     // ========================================================================
 
-    /// Build the unified save plan for `selected_ids` (used in BOTH normal mode and summary!).
+    /// Build the unified save plan for `selected_ids` (used in both normal mode and summary).
     /// In normal mode pass empty `excluded_in_summary` (`E = 0`).
     pub fn build_save_plan(
         &self,
@@ -1948,7 +1946,7 @@ impl Workspace {
             if e.loading_index || (e.loading_snapshot && e.fs_restriction.is_none()) {
                 waiting_for_snapshots.push(id);
             }
-            // Summary rule is checked across ALL selected files (regardless of M!)
+            // Check every selected file, including those that are not ready to write.
             if e.needs_summary() {
                 requires_summary = true;
             }
@@ -2014,7 +2012,7 @@ impl Workspace {
     }
 
     /// Freeze an immutable save plan capturing exact selection, exclusions, `content_generation`,
-    /// `draft_version`, and snapshot SHA-256 for every selected file!
+    /// `draft_version`, and snapshot SHA-256 for every selected file.
     pub fn freeze_save_plan(
         &self,
         selected_ids: &[u64],
@@ -2029,10 +2027,9 @@ impl Workspace {
         }
     }
 
-    /// Re-verify that a previously frozen plan still matches the live workspace:
-    /// exact selection, exclusions, content generations, draft versions, snapshot hashes (NEVER skipped
-    /// for files that were ready or in `full_clear_ids`!), and exact `full_clear_ids` (catching BOTH
-    /// growth AND shrinking of a confirmed P0 group!).
+    /// Rebuild the plan for the frozen selection and exclusions. Check file groups,
+    /// content generations, draft versions and recorded snapshot hashes. The set of
+    /// files confirmed for a full clear must still match exactly.
     pub fn verify_frozen_plan_current(&self, frozen: &FrozenSavePlan) -> Result<(), String> {
         let live_plan = self.build_save_plan(&frozen.plan.selected_ids, &frozen.excluded_in_summary);
         if live_plan.ready_to_write_ids != frozen.plan.ready_to_write_ids
@@ -2063,7 +2060,7 @@ impl Workspace {
                     ));
                 }
                 (None, _) if fc_set.contains(&id) => {
-                    // A confirmed P0 full-clear MUST have a verified snapshot hash BEFORE confirmation!
+                    // Each P0 target needs a verified snapshot hash at confirmation time.
                     return Err(format!(
                         "Контрольный снимок файла «{}» не был зафиксирован до подтверждения – повторите проверку",
                         e.file_name
@@ -2075,12 +2072,10 @@ impl Workspace {
         Ok(())
     }
 
-    /// Re-verify a frozen plan after waiting for background snapshots before the first write:
-    /// - Any draft/generation drift -> Err (abort before first write)
-    /// - Any change in `full_clear_ids` (either new P0 OR shrunk confirmed P0!) -> Err (reconfirm!)
-    /// - Snapshot hashes present when frozen MUST still match
-    /// - Non-P0 files that failed snapshot verification (external mod/restriction) drop out of `ready_to_write_ids`
-    ///   cleanly so remaining valid files still save.
+    /// Revalidate the frozen plan after background snapshots finish, before writing.
+    /// - Reject changes to drafts, content generations or recorded snapshot hashes.
+    /// - Require fresh confirmation if any file enters or leaves `full_clear_ids`.
+    /// - Skip non-P0 files that failed snapshot verification so the rest can still save.
     pub fn revalidate_plan_after_snapshots(
         &self,
         frozen: &FrozenSavePlan,
@@ -2117,10 +2112,9 @@ impl Workspace {
         Ok(live_frozen)
     }
 
-    /// Phase 1 of the unified save pipeline (runs briefly under mutex – ZERO disk I/O!):
-    /// validates the frozen target's generation, draft version, readiness, and snapshot consistency,
-    /// plans `Vec<OutputFrame>` in memory (without reading cover/opaque blobs from disk!), marks
-    /// `LastOperation::Saving`, and returns an owned `PreparedSaveJob` for pure off-mutex execution!
+    /// Phase 1 runs under the workspace lock without disk I/O. Validate the target's
+    /// generation, draft version, readiness and snapshot. Plan the frames in memory,
+    /// mark the file as saving and return an owned job for the worker.
     pub fn prepare_save_job(
         &mut self,
         id: u64,
@@ -2212,13 +2206,12 @@ impl Workspace {
         Ok(prepared)
     }
 
-    /// Phase 2 of the unified save pipeline (PURE OFF-MUTEX DISK I/O & SERIALIZATION!):
-    /// Serializes ID3v2.4 frames (reading large cover/opaque slices from disk OFF-MUTEX!),
-    /// verifies serialized tag against original source accounting & read-only locks BEFORE touching disk,
-    /// writes temp file on same volume, independently verifies exact tag bytes + P0/P4 + opaque
-    /// headers/order + read-only locks + source accounting + preserved SHA-256, replaces atomically
-    /// under `NSFileCoordinator` keeping a backup until post-replace attribute & full re-read
-    /// verification succeeds, and rolls back on error!
+    /// Phase 2 runs without the workspace lock. Serialize the frames and check source
+    /// accounting and read-only constraints before writing a temporary file on the same
+    /// volume. Verify the tag bytes, P0/P4 format, opaque frame headers and order,
+    /// read-only constraints, source accounting and preserved region hash on disk.
+    /// Replace the file atomically under `NSFileCoordinator`. Keep a backup for rollback
+    /// until the attribute checks and full re-read succeed.
     pub fn execute_prepared_save_job(job: PreparedSaveJob) -> ExecutedSaveJob {
         let serialized = match serialize_id3v24(&job.out_frames, Some(&job.path)) {
             Ok(s) => s,
@@ -2270,10 +2263,8 @@ impl Workspace {
         }
     }
 
-    /// Phase 3 of the unified save pipeline (runs briefly under mutex):
-    /// Atomically commits `(new_snapshot, fresh_scanned)` together (never leaving a new snapshot paired
-    /// with an old scan!), increments `content_generation`, and only resets drafts when `draft_version`
-    /// matches (never dropping a newer draft!).
+    /// Phase 3 commits the new snapshot and scan together under the workspace lock.
+    /// Advance `content_generation` and reset the draft only if its version still matches.
     pub fn commit_save_result(&mut self, exec: ExecutedSaveJob) -> SaveOneOutcome {
         match exec.result {
             Ok((new_snap, fresh_scanned)) => {
@@ -2295,7 +2286,7 @@ impl Workspace {
                     e.fs_restriction = None;
                     e.reload_mismatches.clear();
 
-                    // Only clear edits/decisions if draft_version did NOT advance while saving!
+                    // Only clear edits/decisions if draft_version did not advance while saving.
                     if e.draft_version == exec.draft_version {
                         e.edits = ManualEdits::default();
                         e.decisions = UserDecisions::default();
@@ -2335,7 +2326,7 @@ impl Workspace {
                 let msg = other.to_string();
                 if let Some(e) = self.entry_mut(exec.id) {
                     if e.content_generation == exec.content_generation {
-                        // WriteError does NOT turn into InputError and preserves edits.
+                        // WriteError does not turn into InputError and preserves edits.
                         e.last_op = LastOperation::WriteError(msg.clone());
                     }
                 }
@@ -2345,14 +2336,14 @@ impl Workspace {
     }
 
     /// Record non-written plan categories (`Unchanged`, `Excluded`, `NotReady`) into `LastOperation` & `SaveReport`,
-    /// returning the set of file IDs accounted for so cancellation accounting lists EVERY remaining file once!
+    /// returning the set of file IDs accounted for so cancellation accounting lists every remaining file once.
     pub fn record_non_write_outcomes(
         &mut self,
         plan: &SavePlan,
         report: &mut SaveReport,
     ) -> HashSet<u64> {
         let mut accounted = HashSet::new();
-        // Record unchanged files (NEVER written, mtime untouched!)
+        // Record unchanged files (never written, mtime untouched).
         for &id in &plan.unchanged_ids {
             if accounted.insert(id) {
                 if let Some(e) = self.entry_mut(id) {
@@ -2362,7 +2353,7 @@ impl Workspace {
             }
         }
 
-        // Record explicitly excluded & non-ready skipped files (drafts preserved!)
+        // Record explicitly excluded & non-ready skipped files (drafts preserved).
         for &id in &plan.excluded_ids {
             if accounted.insert(id) {
                 if let Some(e) = self.entry_mut(id) {
@@ -2394,7 +2385,7 @@ impl Workspace {
     }
 
     /// Record every file in `selected_ids` not yet accounted for as skipped due to user cancellation,
-    /// preserving all drafts and accounting for every file in the group EXACTLY ONCE.
+    /// preserving all drafts and accounting for every file in the group exactly once.
     pub fn record_cancelled_unprocessed(
         &mut self,
         selected_ids: &[u64],
@@ -2423,9 +2414,8 @@ impl Workspace {
         self.commit_save_result(exec)
     }
 
-    /// Execute saving for all ready files in a SavePlan (synchronous helper for tests & batch runs)
-    /// using the EXACT SAME frozen validation, snapshot preparation, off-mutex execution, and
-    /// exact per-file cancellation accounting as the GUI.
+    /// Save ready files synchronously using the same plan validation, snapshot preparation,
+    /// worker execution and cancellation accounting as the GUI.
     pub fn execute_save_plan(
         &mut self,
         plan: &SavePlan,
@@ -2440,7 +2430,7 @@ impl Workspace {
             targets: plan.targets.clone(),
         };
 
-        // 0. Check immediate cancellation BEFORE doing any work
+        // 0. Check immediate cancellation before doing any work
         if cancel
             .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
             .unwrap_or(false)
@@ -2449,7 +2439,7 @@ impl Workspace {
             return report;
         }
 
-        // 1. Ensure snapshots are ready for selected files first (validating tags & boundaries!)
+        // 1. Ensure snapshots are ready for selected files first (validating tags & boundaries).
         for &id in &plan.waiting_for_snapshots {
             if cancel
                 .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
@@ -2461,8 +2451,7 @@ impl Workspace {
             let _ = self.build_snapshot_for_entry(id, cancel);
         }
 
-        // 2. Revalidate frozen plan against live workspace BEFORE writing a single byte!
-        //    Prevents stale non-destructive plans from ever executing mutated drafts or new P0 clears!
+        // 2. Reject stale plans before writing so a changed draft cannot trigger a new P0 clear.
         let active_frozen = match self.revalidate_plan_after_snapshots(&frozen_orig) {
             Ok(f) => f,
             Err(reason) => {
@@ -2481,7 +2470,7 @@ impl Workspace {
         accounted.extend(self.record_non_write_outcomes(&active_frozen.plan, &mut report));
 
         // 3. Save ready files one by one (cancellation stops safely after current file, no rollback,
-        //    and accounts for every remaining unprocessed file in `report.skipped`!)
+        //    and accounts for every remaining unprocessed file in `report.skipped`).
         for &id in &active_frozen.plan.ready_to_write_ids {
             if cancel
                 .map(|c| c.load(std::sync::atomic::Ordering::Relaxed))
@@ -2522,21 +2511,21 @@ impl Workspace {
     // External Modification Reload Modes
     // ========================================================================
 
-    /// "Перечитать и отбросить мои правки" – also used to re-read after a dataless stub was downloaded!
+    /// "Перечитать и отбросить мои правки" – also used to re-read after a dataless stub was downloaded.
     pub fn reload_discard_edits(&mut self, id: u64) -> Result<(), String> {
         self.reload_internal(id, false)
     }
 
-    /// "Перечитать и применить мои правки" – load new snapshot and replay ONLY explicit manual edits
-    /// (including clears and previously calculated autonumbered track numbers; NEVER re-runs autonumbering,
-    /// NEVER auto-accepts old source conflict/exclusion decisions; missing or ambiguous extra key -> summary!).
+    /// Reload and replay explicit edits, including clears and previously calculated track
+    /// numbers. Leave old conflict and exclusion decisions behind. Missing or ambiguous
+    /// extra keys require review in the summary.
     pub fn reload_reapply_edits(&mut self, id: u64) -> Result<(), String> {
         self.reload_internal(id, true)
     }
 
-    /// Off-mutex disk read portion of reload (used by GUI background worker AND `reload_internal`).
-    /// Captures a monotonic `read_seq` BEFORE reading disk so stale/out-of-order reloads NEVER
-    /// overwrite newer drafts, newer reloads, or newer saves!
+    /// Off-mutex disk read portion of reload (used by GUI background worker and `reload_internal`).
+    /// Captures a monotonic `read_seq` before reading disk so stale/out-of-order reloads never
+    /// overwrite newer drafts, newer reloads, or newer saves.
     pub fn read_file_for_reload(
         path: &Path,
     ) -> Result<(crate::fs_macos::FileStat, ScannedFile, FileSnapshot), FsRestriction> {
@@ -2567,7 +2556,7 @@ impl Workspace {
     }
 
     /// Commit an off-mutex reload read result into `Workspace` with explicit generation & draft checks
-    /// (for async GUI workers so even stale `Err(...)` results never overwrite a newer entry state!).
+    /// (for async GUI workers so even stale `Err(...)` results never overwrite a newer entry state).
     fn reapply_slash_splits(
         entry: &FileEntry, scanned: &ScannedFile, edits: &ManualEdits,
     ) -> (UserDecisions, Vec<DecisionItem>) {
@@ -2652,7 +2641,7 @@ impl Workspace {
         keep_manual_edits: bool,
         read_res: Result<(crate::fs_macos::FileStat, ScannedFile, FileSnapshot), FsRestriction>,
     ) -> Result<(), String> {
-        // Check staleness FIRST (covering BOTH Ok and Err!) before touching entry state!
+        // Check for stale results before applying either success or failure.
         {
             let Some(e) = self.entry(id) else {
                 return Ok(());
@@ -2662,21 +2651,21 @@ impl Workspace {
             }
             if let Some(eg) = expected_content_gen {
                 if e.content_generation != eg {
-                    return Ok(()); // Stale reload from an older content generation – ignore cleanly!
+                    return Ok(()); // Stale reload from an older content generation – ignore cleanly.
                 }
             }
             if let Some(ed) = expected_draft_ver {
                 if e.draft_version != ed {
-                    return Ok(()); // Draft changed after reload started – never drop newer draft!
+                    return Ok(()); // Draft changed after reload started – never drop newer draft.
                 }
             }
             if let Ok((_, _, ref snap)) = read_res {
                 if snap.read_seq > 0 {
                     if snap.read_seq < e.last_content_seq {
-                        return Ok(()); // Older reload arrived after a newer reload/save – ignore!
+                        return Ok(()); // Older reload arrived after a newer reload/save – ignore.
                     }
                     if snap.read_seq < e.last_edit_seq {
-                        return Ok(()); // User edited draft after this reload started – preserve draft!
+                        return Ok(()); // User edited draft after this reload started – preserve draft.
                     }
                 }
             }
@@ -2735,8 +2724,8 @@ impl Workspace {
             e.decisions = decisions;
             e.reload_mismatches = reload_mismatches;
 
-            // Count RAW pre-merge editable extra keys directly from `scanned` BEFORE conflict merging!
-            // Catches disappearing TCON/TCOM, duplicate/ambiguous COMM/USLT with same key, and repeated reloads!
+            // Count editable extra keys in `scanned` before merging conflicts.
+            // Catches disappearing TCON/TCOM, duplicate/ambiguous COMM/USLT with same key, and repeated reloads.
             let fresh_raw_counts = count_raw_editable_extra_keys(&scanned);
             let fresh_original_keys: HashSet<String> = fresh_raw_counts.keys().cloned().collect();
 
@@ -2747,7 +2736,7 @@ impl Workspace {
                         continue;
                     }
                     // Determine whether this key originally existed on disk when the user created the edit
-                    // (persisted in `edited_extra_existed_in_source` across repeated reloads until resolved!)
+                    // (persisted in `edited_extra_existed_in_source` across repeated reloads until resolved).
                     let existed_when_edited = next_existed_map
                         .get(lkey)
                         .copied()
@@ -2757,12 +2746,11 @@ impl Workspace {
                     let fresh_count = fresh_raw_counts.get(lkey).copied().unwrap_or(0);
 
                     let mismatch = if existed_when_edited {
-                        // Originally existed on disk: missing (0) or ambiguous (>1)!
+                        // Originally existed on disk: missing (0) or ambiguous (>1).
                         fresh_count == 0 || fresh_count > 1
                     } else {
-                        // Brand-new manual entry (e.g. COMM:und: alongside existing COMM:eng:):
-                        // independent languages/descriptions NEVER collide; only an actual
-                        // external appearance of THAT EXACT FULL KEY (`fresh_count > 0`) collides!
+                        // A new manual entry conflicts only if its full key now exists on disk.
+                        // Different languages or descriptions give distinct keys.
                         fresh_count > 0
                     };
 
@@ -2810,7 +2798,7 @@ impl Workspace {
         Ok(())
     }
 
-    /// Commit an off-mutex reload read result into `Workspace` (shared by sync `reload_internal` and tests!).
+    /// Commit an off-mutex reload read result into `Workspace` (shared by sync `reload_internal` and tests).
     pub fn commit_reload_result(
         &mut self,
         id: u64,
@@ -2838,7 +2826,7 @@ impl Workspace {
     // On-Demand Artwork & "Все данные файла" Disk Inspector
     // ========================================================================
 
-    /// Load front cover bytes for preview on demand (zero long-lived RAM cache!).
+    /// Load front cover bytes for preview on demand (zero long-lived RAM cache).
     pub fn cover_preview_target(&self, file_id: u64, token: &str, index: usize) -> Option<CoverPreviewRead> {
         let entry = self.entry(file_id)?;
         if entry.externally_modified || entry.fs_restriction.is_some() {
@@ -2889,14 +2877,13 @@ impl Workspace {
         Some((item.picture_mime.clone(), bytes))
     }
 
-    /// Inspect ACTUAL ON-DISK contents for the "Все данные файла" window.
-    /// NEVER substitutes unsaved drafts! Enforces `DatalessGuard` before any read!
+    /// Read on-disk data for "Все данные файла" under `DatalessGuard`, ignoring drafts.
     pub fn inspect_file_from_disk(&self, file_id: u64) -> Result<FileDiskInspection, String> {
         let e = self.entry(file_id).ok_or_else(|| "Файл не найден".to_string())?;
         Self::inspect_path_from_disk_for_id(Some(file_id), &e.path, &e.file_name, e.file_size)
     }
 
-    /// Pure off-mutex disk inspection helper used by both `inspect_file_from_disk` and GUI background worker!
+    /// Pure off-mutex disk inspection helper used by both `inspect_file_from_disk` and GUI background worker.
     pub fn inspect_path_from_disk(
         path: &Path,
         file_name: &str,
@@ -2906,7 +2893,7 @@ impl Workspace {
     }
 
     /// Pure off-mutex disk inspection helper; when `file_id` is `Some(id)`, picture previews use
-    /// on-demand `retagimg://disk/...` URLs instead of reading & base64-encoding full images into JSON!
+    /// on-demand `retagimg://disk/...` URLs instead of reading & base64-encoding full images into JSON.
     pub fn inspect_path_from_disk_for_id(
         file_id: Option<u64>,
         path: &Path,
@@ -2939,7 +2926,7 @@ impl Workspace {
 
         let mut scanned =
             scan_mp3_file(&mut guarded.file).map_err(|err| format!("Ошибка чтения: {err}"))?;
-        // Run clean analysis with EMPTY edits & EMPTY decisions so only actual disk state is shown!
+        // Run clean analysis with empty edits & empty decisions so only actual disk state is shown.
         let (clean_an, _) =
             analyze_and_plan(&scanned, &ManualEdits::default(), &UserDecisions::default());
 
@@ -3017,7 +3004,7 @@ impl Workspace {
                     sylt_paginated = true;
                 }
 
-                // Use exact on-disk payload boundaries AFTER header AND AFTER valid v2.4 4-byte DLI.
+                // Use exact on-disk payload boundaries after header and after valid v2.4 4-byte DLI.
                 let fallback_po = f
                     .payload_data_offset
                     .unwrap_or_else(|| f.raw_frame_offset.saturating_add(header_len));
@@ -3072,7 +3059,7 @@ impl Workspace {
                                 strip_unsync,
                                 ..
                             } => {
-                                // Only read preview bytes (never materialize multi-MB blob just for preview!)
+                                // Only read preview bytes (never materialize multi-MB blob just for preview).
                                 let read_cap = (*raw_len).min(HEX_PREVIEW_LIMIT * 2);
                                 match guarded.read_slice(*file_offset, read_cap) {
                                     Ok(raw) => {
@@ -3405,9 +3392,8 @@ impl Workspace {
         })
     }
 
-    /// Load a single paginated window of bytes (for responsive UI display of multi-megabyte records
-    /// all the way up to the exact last byte!), explicitly distinguishing on-disk raw bytes from
-    /// de-unsynchronized logical payload.
+    /// Read one page of raw bytes or de-unsynchronized logical payload, including
+    /// the final partial page of large records.
     pub fn load_raw_page_from_path(
         path: &Path,
         mode: RawInspectMode,
@@ -3486,7 +3472,7 @@ impl Workspace {
                     });
                 }
                 if !strip_unsync {
-                    // Direct O(page_size) random-access read – NEVER loads the whole payload!
+                    // Direct O(page_size) random-access read – never loads the whole payload.
                     let clamped_off = page_offset.min(raw_total_len.saturating_sub(1));
                     let actual_len = page_size.min(raw_total_len.saturating_sub(clamped_off));
                     let bytes = direct(file, base_offset.saturating_add(clamped_off as u64), actual_len)?;
@@ -3509,7 +3495,7 @@ impl Workspace {
                 }
 
                 // Streaming single-pass de-unsync in 64 KiB chunks carrying `prev_was_ff` across chunk
-                // boundaries (handles FF 00 00 across chunk edges, O(page_size) RAM for huge frames!).
+                // boundaries (handles FF 00 00 across chunk edges, O(page_size) RAM for huge frames).
                 let stream_pass =
                     |file: &mut std::fs::File, target_off: usize| -> Result<(usize, Vec<u8>), String> {
                         file.seek(SeekFrom::Start(base_offset))
@@ -3529,7 +3515,7 @@ impl Workspace {
                             }
                             for &b in &buf[..n] {
                                 if prev_was_ff && b == 0x00 {
-                                    // Skip exactly one inserted unsync zero; second 0x00 in FF 00 00 is preserved!
+                                    // Skip exactly one inserted unsync zero; second 0x00 in FF 00 00 is preserved.
                                     prev_was_ff = false;
                                     continue;
                                 }
@@ -3619,7 +3605,7 @@ fn encoding_byte_label(b: u8) -> &'static str {
     }
 }
 
-/// Count RAW pre-merge editable extra logical keys directly from `ScannedFile` BEFORE conflict merging!
+/// Count editable extra keys in the scan before merging conflicts.
 /// Covers `TCON`, `TCOM`, `COMM:{lang}:{desc}`, and `USLT:{lang}:{desc}`.
 fn extra_key_proven_absent(scanned: &ScannedFile, key: &str) -> bool {
     let (kind, language) = if matches!(key, "TCOM" | "TCON") {
@@ -3850,8 +3836,8 @@ fn summarize_raw_frame_for_inspector(
             description,
             data,
         } => {
-            // Prefer on-demand `retagimg://disk/...` preview URL when `file_id` is known (ZERO eager disk read
-            // or base64 bloat in inspector JSON!); fall back to data URL only for tiny inline blobs!
+            // Use `retagimg://disk/...` for lazy previews when `file_id` is known.
+            // Only small inline blobs need a data URL in the inspector JSON.
             let preview_url = match (file_id, data) {
                 (
                     Some(fid),
@@ -4070,7 +4056,7 @@ pub fn detect_allowed_image_mime(bytes: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-/// Helper to create `NewPictureData` from raw image file bytes (shared via `Arc` across batch edits!).
+/// Helper to create `NewPictureData` from raw image file bytes (shared via `Arc` across batch edits).
 pub fn make_new_picture(bytes: Vec<u8>, filename_hint: Option<String>) -> Result<NewPictureData, String> {
     if bytes.len() > MAX_COVER_FILE_BYTES {
         return Err("Файл обложки слишком велик – максимум 64 МиБ".into());

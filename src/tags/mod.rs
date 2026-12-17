@@ -26,14 +26,14 @@ pub struct ScannedFile {
     pub apev2_blocks: Vec<ApeV2Block>,
     pub lyrics3_blocks: Vec<Lyrics3Block>,
     /// Any ambiguous/corrupted tag boundaries detected at leading/trailing edges.
-    /// Non-empty => file cannot be safely saved (blocks are NEVER cut by guessing).
+    /// Non-empty => file cannot be safely saved (blocks are never cut by guessing).
     pub ambiguous_boundaries: Vec<String>,
     /// Exact preserved byte range `[preserved_start .. preserved_start + preserved_len]`.
     pub preserved_start: u64,
     pub preserved_len: u64,
-    /// Exact SHA-256 of ALL external tag regions (`[0..preserved_start]` + `[preserved_end..file_size]`)
+    /// Exact SHA-256 of all external tag regions (`[0..preserved_start]` + `[preserved_end..file_size]`)
     /// plus exact layout coordinates (`file_size`, `preserved_start`, `preserved_len`).
-    /// Used to prove that background snapshot hashing sees the EXACT same tag version as Phase-1 indexing.
+    /// Used to prove that background snapshot hashing sees the exact same tag version as Phase-1 indexing.
     pub tag_regions_sha256: String,
     /// SHA-256 of leading 8 KiB + trailing 8 KiB of the preserved region, anchored at Phase-1 scan time.
     pub preserved_edges_sha256: String,
@@ -66,7 +66,7 @@ impl ScannedFile {
 }
 
 /// Scan an open MP3 file for all leading/trailing tag blocks and probe MP3 audio presence.
-/// Does NOT load the audio or large embedded images into memory.
+/// Does not load the audio or large embedded images into memory.
 pub fn scan_mp3_file<R: Read + Seek>(reader: &mut R) -> Result<ScannedFile, std::io::Error> {
     let file_size = reader.seek(SeekFrom::End(0))?;
 

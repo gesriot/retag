@@ -233,7 +233,7 @@ fn path_to_cstring(path: &Path) -> io::Result<CString> {
 /// Call `lstat` on a path under `DatalessGuard` without following symlinks or materializing stubs.
 /// Also checks ancestor directories? Note: with `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` active on
 /// the thread, kernel rejects traversing a dataless intermediate directory with `EDEADLK`, which
-/// we explicitly map to `FsRestriction::DatalessStub` without retrying!
+/// we explicitly map to `FsRestriction::DatalessStub` without retrying.
 pub fn lstat_no_materialize(path: &Path) -> Result<FileStat, FsRestriction> {
     let _guard = DatalessGuard::enter().map_err(|e| {
         FsRestriction::Unavailable(format!(
@@ -331,7 +331,7 @@ fn check_file_allowed_under_guard(path: &Path) -> Result<FileStat, FsRestriction
 }
 
 /// An open read-only file handle that holds `DatalessGuard` active for its entire lifetime
-/// so all subsequent `read`/`seek` calls remain protected against cloud stub materialization!
+/// so all subsequent `read`/`seek` calls remain protected against cloud stub materialization.
 pub struct GuardedFile {
     pub file: File,
     pub stat: FileStat,
@@ -418,14 +418,14 @@ pub fn open_readonly_guarded(path: &Path) -> Result<GuardedFile, FsRestriction> 
 }
 
 /// Legacy helper returning `(File, FileStat)` — callers performing reads should prefer `open_readonly_guarded`
-/// so `DatalessGuard` remains active for the entire read duration!
+/// so `DatalessGuard` remains active for the entire read duration.
 pub fn open_readonly_safe(path: &Path) -> Result<(File, FileStat), FsRestriction> {
     let g = open_readonly_guarded(path)?;
     Ok((g.file, g.stat))
 }
 
 /// Read an entire auxiliary file (such as a user-chosen JPEG/PNG cover art) under continuous `DatalessGuard`
-/// without ever triggering cloud stub materialization! Refuses dataless stubs, dataless ancestor dirs, and
+/// without ever triggering cloud stub materialization. Refuses dataless stubs, dataless ancestor dirs, and
 /// non-regular files.
 pub fn read_file_bytes_no_materialize(
     path: &Path,
@@ -763,10 +763,9 @@ fn scan_dir_inner(
     }
 }
 
-/// Stream-hash the full file AND its verified preserved region under continuous `DatalessGuard`,
-/// re-scanning tag boundaries and tag/edge fingerprints on the SAME open descriptor so an external
-/// modification between Phase-1 indexing and Phase-2 snapshot can NEVER pair old
-/// tag boundaries with new bytes! Verifies both `fstat` and `lstat` before and after reading.
+/// Hash the file and its preserved region under `DatalessGuard`. Rescan tag boundaries
+/// and fingerprints on the same descriptor so an external edit cannot pair old boundaries
+/// with new bytes. Check `fstat` and `lstat` before and after the read.
 pub fn compute_file_snapshot(
     path: &Path,
     _expected_preserved_start: u64,
@@ -782,7 +781,7 @@ pub fn compute_file_snapshot(
     let mut guarded = open_readonly_guarded(path)?;
     let st_before = guarded.stat;
 
-    // Re-scan tags & preserved boundaries on THIS open descriptor (under DatalessGuard!)
+    // Re-scan tags & preserved boundaries on this open descriptor (under DatalessGuard).
     let scanned_now = crate::tags::scan_mp3_file(&mut guarded.file).map_err(|e| {
         if is_deadlk_error(&e) {
             FsRestriction::DatalessStub
@@ -797,7 +796,7 @@ pub fn compute_file_snapshot(
         }
     }
 
-    // Use the ACTUAL preserved boundaries of the file we are hashing!
+    // Use the actual preserved boundaries of the file we are hashing.
     let actual_pres_start = scanned_now.preserved_start;
     let actual_pres_len = scanned_now.preserved_len;
     let pres_end = actual_pres_start.saturating_add(actual_pres_len);
@@ -845,7 +844,7 @@ pub fn compute_file_snapshot(
         return Err(FsRestriction::ChangedDuringRead);
     }
 
-    // Verify BOTH open descriptor stability (`fstat`) AND path stability (`lstat`) after read!
+    // Verify both open descriptor stability (`fstat`) and path stability (`lstat`) after read.
     let fstat_after = fstat_file(&guarded.file)?;
     if fstat_after.identity != st_before.identity
         || fstat_after.size != st_before.size
@@ -936,7 +935,7 @@ struct AttrList {
 
 /// Read `ATTR_CMN_CRTIME` via `getattrlist(2)`.
 /// Note: macOS `getattrlist` packs attributes at 4-byte alignment (`length: u32` at [0..4],
-/// `tv_sec: i64` at [4..12], `tv_nsec: i64` at [12..20], total 20 bytes) with NO 8-byte padding!
+/// `tv_sec: i64` at [4..12], `tv_nsec: i64` at [12..20], total 20 bytes) with no 8-byte padding.
 #[cfg(target_os = "macos")]
 fn getattrlist_crtime_cpath(cpath: &CStr) -> io::Result<libc::timespec> {
     let mut al = AttrList {
@@ -1011,10 +1010,9 @@ unsafe extern "C" {
     fn acl_free(obj_p: *mut libc::c_void) -> libc::c_int;
 }
 
-/// Safely remove ONLY our own temporary or backup file (`.retag-tmp-*` or `.retag-bak-*`).
-/// If a copied restrictive ACL (such as `deny delete`) or read-only mode blocks unlinking our OWN
-/// temporary file, strip the ACL and restore owner write mode on THAT temporary file only and retry.
-/// NEVER modifies or deletes the original file!
+/// Remove a Retag temporary or backup file (`.retag-tmp-*` or `.retag-bak-*`).
+/// If a copied ACL or read-only mode prevents deletion, clear the ACL and restore
+/// owner write access on the staging file alone before retrying. Leave the original intact.
 fn remove_own_staging_file(path: &Path) -> io::Result<()> {
     let fname = path
         .file_name()
@@ -1037,7 +1035,7 @@ fn remove_own_staging_file(path: &Path) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(first_err) => {
-            // Strip ACL and ensure owner write bits ONLY on our own staging file before retrying unlink!
+            // Strip ACL and ensure owner write bits only on our own staging file before retrying unlink.
             if let Ok(cpath) = path_to_cstring(path) {
                 #[cfg(target_os = "macos")]
                 unsafe {
@@ -1092,7 +1090,7 @@ fn acl_ptr_to_text(acl_ptr: *mut libc::c_void) -> Option<String> {
     Some(s)
 }
 
-/// Returns true for macOS storage/compression/cloud-provider/SIP system attributes that MUST NOT
+/// Returns true for macOS storage/compression/cloud-provider/SIP system attributes that must not
 /// be blindly copied: the file system or the cloud provider creates them itself.
 fn is_system_storage_or_cloud_xattr(name: &str) -> bool {
     name == "com.apple.decmpfs"
@@ -1346,7 +1344,7 @@ fn apply_metadata_to_temp(
         }
     }
 
-    // 5. Creation/birth time (set last so earlier writes don't disturb anything; mtime remains current!)
+    // 5. Set the birth time last and leave mtime current.
     #[cfg(target_os = "macos")]
     if let Some(mut cr) = meta.crtime {
         let mut al = AttrList {
@@ -1369,7 +1367,7 @@ fn apply_metadata_to_temp(
         };
         if rc != 0 {
             let err = io::Error::last_os_error();
-            // If source had a birth time that cannot be preserved (even ENOTSUP on write), refuse destructive replace!
+            // If source had a birth time that cannot be preserved (even ENOTSUP on write), refuse destructive replace.
             let already_matches = get_crtime(temp_path)
                 .map(|t| t.tv_sec == cr.tv_sec && t.tv_nsec == cr.tv_nsec)
                 .unwrap_or(false);
@@ -1384,9 +1382,9 @@ fn apply_metadata_to_temp(
     Ok(())
 }
 
-/// Verify after `replaceItemAtURL` (while the original backup still exists!) that all mandatory
+/// Verify after `replaceItemAtURL` (while the original backup still exists) that all mandatory
 /// filesystem attributes (mode, owner/group, crtime, all copied xattrs including FinderInfo,
-/// ResourceFork, Finder tags, Spotlight comments, quarantine, and extended ACL) survived intact!
+/// ResourceFork, Finder tags, Spotlight comments, quarantine, and extended ACL) survived intact.
 fn verify_live_metadata_matches(
     live_path: &Path,
     expected: &CapturedMetadata,
@@ -1506,7 +1504,7 @@ fn verify_live_metadata_matches(
     Ok(st)
 }
 
-/// Create a unique temporary file on the SAME volume (same parent directory) as `target`.
+/// Create a unique temporary file on the same volume (same parent directory) as `target`.
 fn create_same_volume_temp(target: &Path) -> io::Result<(PathBuf, File)> {
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     let pid = std::process::id();
@@ -1535,20 +1533,19 @@ fn create_same_volume_temp(target: &Path) -> io::Result<(PathBuf, File)> {
     ))
 }
 
-/// Safely replace `target` with `new_tag_bytes` + the exact preserved region from `target`,
-/// returning BOTH the fresh `FileSnapshot` AND the fresh `ScannedFile` re-read from the live
-/// replaced file (so callers never pair a new snapshot with an old scan!).
+/// Replace `target` with `new_tag_bytes` followed by the original preserved region.
+/// Read both the snapshot and the scan from the replacement to keep them in sync.
 ///
 /// Guarantees:
 /// 1. Temp file is created on the same volume, synced, and verified from disk (tag bytes, P0/P4,
-///    opaque headers/order, and preserved region SHA-256) BEFORE touching the original.
+///    opaque headers/order, and preserved region SHA-256) before touching the original.
 /// 2. Under `NSFileCoordinator` + `DatalessGuard`, source is re-verified (no symlink, `nlink == 1`,
 ///    not `SF_DATALESS`, full SHA-256 == `snapshot.full_sha256`).
 /// 3. Live macOS attributes (POSIX mode, owner/group, ACL, user/app xattrs, Finder tags, FinderInfo,
-///    Spotlight comments, quarantine, ResourceFork, birth time) are copied to temp BEFORE replacing.
+///    Spotlight comments, quarantine, ResourceFork, birth time) are copied to temp before replacing.
 /// 4. Atomic replacement via `NSFileManager.replaceItemAtURL` keeps an intact backup on disk until
 ///    post-replacement verification (live metadata check, re-scan, full & preserved SHA-256 check,
-///    and `post_replace_verify` callback) succeeds; on ANY failure, the original is atomically restored!
+///       and `post_replace_verify` callback) succeeds. Restore the original atomically on failure.
 pub fn safe_replace_file_with_post_hook<F, P>(
     target: &Path,
     snapshot: &FileSnapshot,
@@ -1580,7 +1577,7 @@ where
         create_same_volume_temp(target).map_err(|e| ReplaceError::Io(e.to_string()))?;
 
     // Ensure our own temp file is always cleaned up on error (even if a restrictive ACL like `deny delete`
-    // was already copied onto it before replacement failed; NEVER touches the original file!)
+    // was already copied onto it before replacement failed; never touches the original file).
     struct TempCleanup(Option<PathBuf>);
     impl Drop for TempCleanup {
         fn drop(&mut self) {
@@ -1651,7 +1648,7 @@ where
     };
     drop(temp_file);
 
-    // Re-read & verify the temp file completely from disk before touching the original!
+    // Re-read & verify the temp file completely from disk before touching the original.
     {
         let mut verify_f = File::open(&temp_path).map_err(|e| ReplaceError::Io(e.to_string()))?;
         let tlen = verify_f
@@ -1958,8 +1955,7 @@ where
         }
         drop(src_guarded);
 
-        // 3. Capture LIVE source attributes (if Finder tags changed externally while MP3 bytes
-        // stayed the same, preserve the LIVE Finder tags)
+        // 3. Capture live attributes, including any Finder tags changed since the snapshot.
         let meta = match capture_live_metadata(&coordinated_path, &live_stat) {
             Ok(m) => m,
             Err(e) => {
@@ -1968,14 +1964,14 @@ where
             }
         };
 
-        // 4. Apply metadata to temp BEFORE replacing; any failure aborts without touching original!
+        // 4. Apply metadata to temp before replacing; any failure aborts without touching original.
         if let Err(e) = apply_metadata_to_temp(temp_path, &meta) {
             *inner_result.borrow_mut() = Some(Err(e));
             return;
         }
 
-        // 5. Atomic recoverable replacement using NSFileManager.replaceItemAtURL, KEEPING backup on disk
-        // until all post-replace content & attribute verifications succeed!
+        // 5. Atomic recoverable replacement using NSFileManager.replaceItemAtURL, keeping backup on disk
+        // until all post-replace content & attribute verifications succeed.
         let parent_dir = coordinated_path
             .parent()
             .unwrap_or_else(|| Path::new("."));
@@ -1997,7 +1993,7 @@ where
         );
         match rep {
             Ok(()) => {
-                // 6. Post-replacement mandatory verification + full re-read BEFORE deleting backup!
+                // 6. Post-replacement mandatory verification + full re-read before deleting backup.
                 match verify_and_rescan_live_replaced(
                     &coordinated_path,
                     &meta,
@@ -2008,12 +2004,12 @@ where
                     post_replace_verify,
                 ) {
                     Ok(res) => {
-                        // All checks passed! Remove our backup copy now.
+                        // Discard the backup after verification succeeds.
                         let _ = remove_own_staging_file(&backup_path);
                         *inner_result.borrow_mut() = Some(Ok(res));
                     }
                     Err(verify_err) => {
-                        // Post-replace verification or re-read failed! Atomically restore the intact original from backup!
+                        // Restore the original atomically if verification or the re-read fails.
                         let restore_res = if let Some(bstr) = backup_path.to_str() {
                             let backup_url = NSURL::fileURLWithPath(&NSString::from_str(bstr));
                             let mut restored_url: Option<Retained<NSURL>> = None;
@@ -2041,7 +2037,7 @@ where
                                 ))));
                             }
                             Err(restore_err) => {
-                                // Keep backup intact on disk and report its exact path!
+                                // Keep backup intact on disk and report its exact path.
                                 *inner_result.borrow_mut() = Some(Err(ReplaceError::Io(format!(
                                     "{verify_err}; также не удалось автоматически восстановить оригинал (резервная копия сохранена: {}): {restore_err}",
                                     backup_path.display()
@@ -2053,14 +2049,14 @@ where
             }
             Err(ns_err) => {
                 let msg = ns_err.localizedDescription().to_string();
-                // NEVER delete backup without first verifying the original is 100% intact!
+                // Keep the backup until the original size and SHA-256 are verified.
                 if verify_original_intact(&coordinated_path, snapshot.size, &snapshot.full_sha256) {
                     let _ = remove_own_staging_file(&backup_path);
                     *inner_result.borrow_mut() = Some(Err(ReplaceError::Io(format!(
                         "Безопасная замена не выполнена (оригинал проверен и сохранён): {msg}"
                     ))));
                 } else if backup_path.exists() {
-                    // Original is missing or altered after failed replace – attempt recovery from backup!
+                    // Original is missing or altered after failed replace – attempt recovery from backup.
                     let restore_res = if let Some(bstr) = backup_path.to_str() {
                         let backup_url = NSURL::fileURLWithPath(&NSString::from_str(bstr));
                         let mut restored_url: Option<Retained<NSURL>> = None;
@@ -2083,7 +2079,7 @@ where
                             ))));
                         }
                         _ => {
-                            // Preserve backup on disk and report its exact path!
+                            // Preserve backup on disk and report its exact path.
                             *inner_result.borrow_mut() = Some(Err(ReplaceError::Io(format!(
                                 "Безопасная замена не выполнена ({msg}); не удалось подтвердить целостность оригинала – резервная копия сохранена: {}",
                                 backup_path.display()

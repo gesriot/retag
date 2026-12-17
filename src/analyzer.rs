@@ -313,14 +313,14 @@ fn decl_values_ru(n: usize) -> &'static str {
 }
 
 /// Canonical conflict fingerprint component for a text list preserving exact element count & boundaries
-/// so `["A / B"]` and `["A", "B"]` NEVER hash to the same fingerprint.
+/// so `["A / B"]` and `["A", "B"]` never hash to the same fingerprint.
 fn text_list_conflict_fp_part(vals: &[String]) -> String {
     format!("{vals:?}")
 }
 
 /// Format visible conflict previews for text lists: when any candidate has multiple values or when
 /// naive joined previews collide (e.g. `"A / B"` vs `["A", "B"]`), show explicit value boundaries
-/// and element count so the user can always tell the candidates apart in Summary!
+/// and element count so the user can always tell the candidates apart in Summary.
 fn format_text_list_conflict_previews(lists: &[Vec<String>], joiner: &str) -> Vec<String> {
     let naive: Vec<String> = lists.iter().map(|v| v.join(joiner)).collect();
     let any_multi = lists.iter().any(|v| v.len() > 1);
@@ -363,7 +363,7 @@ fn format_pcnt_counter(bytes: &[u8]) -> String {
     }
 }
 
-/// True ONLY when a `read-only` source frame's exact logical payload can be emitted verbatim in P4
+/// True only when a `read-only` source frame's exact logical payload can be emitted verbatim in P4
 /// (ID3v2.4 + UTF-8 for parsed text, same v2.4 frame ID, zero Unicode errors) without modifying
 /// a single logical payload byte.
 fn is_readonly_frame_p4_compatible(f: &RawId3v2Frame) -> bool {
@@ -1060,8 +1060,8 @@ pub fn analyze_and_plan(
         scanned.has_any_blocks() && !scanned.has_only_reliably_empty_blocks();
 
     // Check if the tag will need rebuilding (before evaluating dependent frames)
-    // Notice: if there are no edits, no decisions changing content, AND source is strictly P0 or P4,
-    // we still check if there are any intrinsic conflicts/invalid values inside that single P4 block!
+    // Notice: if there are no edits, no decisions changing content, and source is strictly P0 or P4,
+    // we still check if there are any intrinsic conflicts/invalid values inside that single P4 block.
     // We'll first resolve all basic & extra fields, then finalize `is_already_compliant_unchanged`
     // and evaluate rebuild-only rules (`SEEK`/`ASPI`/`SIGN`, `tag_alter_preservation`, `file_alter_preservation`).
 
@@ -1513,7 +1513,7 @@ pub fn analyze_and_plan(
     //    other T*/GRP1, opaque frames, TSIZ, SEEK/ASPI/SIGN, unsupported, APEv2, Lyrics3)
     // ========================================================================
 
-    // Build extra items!
+    // Build extra items.
     let mut replaygain_v2_map: BTreeMap<
         String,
         Vec<(SourceOrigin, RawTextComponent, Vec<RawTextComponent>, FrameStatusFlags)>,
@@ -2073,7 +2073,7 @@ pub fn analyze_and_plan(
         );
     }
 
-    // --- 3j2. Singleton binary frames: PCNT & MCDI (ID3v2.4 allows at most one each!) ---
+    // --- 3j2. Singleton binary frames: PCNT & MCDI (ID3v2.4 allows at most one each) ---
     let mut mcdi_item_index: Option<usize> = None;
     if !pcnt_group.is_empty() {
         pcnt_group.sort_by_key(|(o, _)| o.priority_key());
@@ -2648,7 +2648,7 @@ pub fn analyze_and_plan(
     }
 
     // Track basic fields & front cover explicitly excluded (or forbidden due to read-only) so their
-    // output frames are genuinely omitted and never overwritten!
+    // output frames are genuinely omitted and never overwritten.
     let frame_decisions = FrameDecisions {
         tags_sha256: &scanned.tag_regions_sha256,
         frames: &raw_frame_by_pos,
@@ -2656,12 +2656,10 @@ pub fn analyze_and_plan(
     };
     let mut excluded_basic_fids: HashSet<&'static str> = HashSet::new();
 
-    // Universal read-only logical-payload control for basic fields & front cover:
-    // - If untouched AND source frame is already P4-compatible UTF-8/binary -> upgrade output frame to
-    //   `VerbatimReadOnly` preserving exact logical payload (incl. trailing NUL) & status flags!
-    // - If edited, slash-split, OR incompatible with P4 UTF-8 (e.g. v2.3 UTF-16/Latin-1, TYER->TDRC) ->
-    //   NEVER emit a modified/transcoded payload and NEVER strip read-only; require explicit exclusion
-    //   (or revert edit / skip file)!
+    // For basic fields and front covers, use `VerbatimReadOnly` for untouched,
+    // P4-compatible frames. Preserve the logical payload, including any trailing NUL,
+    // and status flags. If editing, slash splitting or format conversion would change
+    // a read-only frame, require explicit exclusion, reverting the edit or skipping the file.
     for (fid, label, sf, was_modified, win_pos) in &basic_flag_checks {
         if !sf.read_only {
             continue;
@@ -2701,7 +2699,7 @@ pub fn analyze_and_plan(
             continue;
         }
 
-        // Cannot preserve exact logical payload (user edit, slash split, or legacy encoding/format != P4)!
+        // Cannot preserve exact logical payload (user edit, slash split, or legacy encoding/format != P4).
         let ro_id = format!("readonly:{fid}");
         let ro_fp = frame_decisions.fingerprint(&ro_id, *win_pos, (*was_modified, sf.to_v24_byte()));
         let excluded = decisions
@@ -2709,7 +2707,7 @@ pub fn analyze_and_plan(
             .get(&ro_id)
             .map(|s| s == &ro_fp)
             .unwrap_or(false);
-        // NEVER emit a modified or transcoded value over a read-only frame!
+        // Never emit a modified or transcoded value over a read-only frame.
         excluded_basic_fids.insert(*fid);
         let reason = if *was_modified {
             format!(
@@ -2768,8 +2766,8 @@ pub fn analyze_and_plan(
         });
     }
 
-    // Universal read-only logical-payload control for ALL extra items (TCON, TCOM, COMM, USLT,
-    // TSSE, TXXX, W*, WXXX, SYLT, TIPL, TMCL, non-front APIC, etc.)!
+    // Universal read-only logical-payload control for all extra items (TCON, TCOM, COMM, USLT,
+    // TSSE, TXXX, W*, WXXX, SYLT, TIPL, TMCL, non-front APIC, etc.).
     for item in &mut extras {
         if !item.read_only
             || matches!(
@@ -2789,14 +2787,14 @@ pub fn analyze_and_plan(
 
         if !was_edited {
             if !item.included {
-                // Explicitly excluded by user checkbox (`extra_transfer == false`) – allowed!
+                // Explicitly excluded by user checkbox (`extra_transfer == false`) – allowed.
                 continue;
             }
             if matches!(
                 item.emission,
                 ExtraEmission::Opaque { .. } | ExtraEmission::VerbatimReadOnly { .. }
             ) {
-                // Already emitted with exact logical payload & preserved status flags!
+                // Already emitted with exact logical payload & preserved status flags.
                 continue;
             }
             if let Some(pos) = item.source_order {
@@ -2816,7 +2814,7 @@ pub fn analyze_and_plan(
             }
         }
 
-        // Either modified by edit/slash-split OR incompatible with P4 UTF-8 -> block & require explicit exclusion!
+        // Either modified by edit/slash-split or incompatible with P4 UTF-8 -> block & require explicit exclusion.
         let ro_id = format!("readonly:extra:{}", item.logical_key);
         let ro_fp = frame_decisions.fingerprint(
             &ro_id, item.source_order, (was_edited, &item.content_fingerprint),
@@ -2837,7 +2835,7 @@ pub fn analyze_and_plan(
     }
 
     // ========================================================================
-    // 6. Check whether the file is already P0/P4 unchanged BEFORE evaluating
+    // 6. Check whether the file is already P0/P4 unchanged before evaluating
     //    rebuild-only dependent frame constraints (SEEK/ASPI/SIGN & flags)
     // ========================================================================
     let has_user_edits = edits.has_any();
@@ -2861,9 +2859,9 @@ pub fn analyze_and_plan(
         && !has_ambiguous_boundary;
 
     // Now evaluate rebuild-only rules:
-    // - SEEK / ASPI / SIGN cannot be blindly copied on rebuild!
-    // - tag_alter_preservation == 1 on any included frame during rebuild!
-    // - file_alter_preservation == 1 when bytes outside its containing ID3v2 block change!
+    // - SEEK / ASPI / SIGN cannot be blindly copied on rebuild.
+    // - tag_alter_preservation == 1 on any included frame during rebuild.
+    // - file_alter_preservation == 1 when bytes outside its containing ID3v2 block change.
     let mut date = dates::resolve(
         scanned, edits, decisions, &raw_frame_by_pos, !unchanged_except_date, other_blocks_removed,
     );
@@ -2901,7 +2899,7 @@ pub fn analyze_and_plan(
             .unwrap_or(false);
 
         if is_already_compliant_unchanged {
-            // Untouched in unchanged P4 – NO decision required!
+            // Untouched in unchanged P4 – no decision required.
             extras.push(ExtraItem {
                 id,
                 logical_key: format!("DEP:{}:{}", tid, origin.frame_index),
@@ -2982,13 +2980,12 @@ pub fn analyze_and_plan(
         }
     }
 
-    // Check status flag constraints (`tag_alter_preservation=1` and `file_alter_preservation=1`) on rebuild
-    // Applies to BOTH basic fields / front cover AND additional metadata frames!
-    // Explicit exclusion GENUINELY removes the frame from output_frames (never silently keeping it!).
+    // On rebuild, check tag and file alteration flags for basic fields, the front cover
+    // and extra frames. Remove explicitly excluded frames from `output_frames`.
     if !is_already_compliant_unchanged {
         for (fid, label, sf, was_edited, position) in &basic_flag_checks {
             // If already excluded (e.g. read-only) or edited/cleared by user (old source frame replaced/dropped),
-            // there is no unedited source frame with tag-alter/file-alter being carried forward!
+            // there is no unedited source frame with tag-alter/file-alter being carried forward.
             if *was_edited || excluded_basic_fids.contains(*fid) {
                 continue;
             }
@@ -3056,7 +3053,7 @@ pub fn analyze_and_plan(
             extras.push(item);
         }
 
-        // Apply all basic-field & front-cover exclusions to output_frames and AnalyzedFile!
+        // Apply all basic-field & front-cover exclusions to output_frames and AnalyzedFile.
         if !excluded_basic_fids.is_empty() {
             output_frames.retain(|of| match of {
                 OutputFrame::Text { id, .. } => !excluded_basic_fids.contains(id.as_str()),
@@ -3494,7 +3491,7 @@ fn resolve_single_text_field(
     if resolved_parts.is_empty() {
         (None, vec![], false, FrameStatusFlags::default(), None)
     } else {
-        // Keep exact multi-value count on untouched fields while showing combined display string in single-line input!
+        // Keep exact multi-value count on untouched fields while showing combined display string in single-line input.
         let display = resolved_parts.join(" / ");
         (
             Some(display),
@@ -3771,7 +3768,7 @@ fn resolve_track_or_disc_field(
         return (None, None, false, FrameStatusFlags::default(), None);
     }
 
-    // Parse all source candidates; zero/empty means absent, non-zero invalid OR multi-value is preserved as error!
+    // Parse all source candidates; zero/empty means absent, non-zero invalid or multi-value is preserved as error.
     let mut parsed_cands: Vec<(&TextCandidate, TrackDiscNumber)> = Vec::new();
     for c in cands {
         let parts = c.resolve_strings(decisions);
@@ -3801,7 +3798,7 @@ fn resolve_track_or_disc_field(
         return (None, None, false, FrameStatusFlags::default(), None);
     }
 
-    // Collapse compatible refinements (03 == 3; 3 vs 3/12 -> 3/12!)
+    // Merge compatible refinements such as `03`, `3` and `3/12` into `3/12`.
     let mut distinct: Vec<(&TextCandidate, TrackDiscNumber)> = Vec::new();
     for (c, td) in parsed_cands {
         let mut merged = false;
@@ -3891,8 +3888,8 @@ fn resolve_track_or_disc_field(
 
 /// Shared candidate conflict resolver.
 /// - Single candidate => returns 0, no conflict.
-/// - Valid ID3v2 exists + differing ID3v1 => non-blocking conflict (ID3v2 chosen, ID3v1 accessible in details!).
-/// - Multiple differing ID3v2 candidates => blocking conflict unless resolved in `decisions.conflicts`!
+/// - Valid ID3v2 exists + differing ID3v1 => non-blocking conflict (ID3v2 chosen, ID3v1 accessible in details).
+/// - Multiple differing ID3v2 candidates => blocking conflict unless resolved in `decisions.conflicts`.
 #[allow(clippy::too_many_arguments)]
 fn resolve_candidate_conflict(
     conflict_id: &str,
@@ -4047,7 +4044,7 @@ fn build_genre_extra(
     let lkey = "TCON".to_string();
     let manual_edit = edits.extra_edits.get(&lkey);
 
-    // Collect parsed genre candidates (genres parsed BEFORE comparison!)
+    // Parse genre candidates before comparing them.
     let mut candidates = Vec::new();
     for (origin, version, parts, flags) in v2_cands {
         let source = TextCandidate {
@@ -4522,7 +4519,7 @@ fn build_replaygain_extra(
     extras: &mut Vec<ExtraItem>,
 ) {
     let lkey = format!("TXXX:{canon_key}");
-    // Preserve ALL values in every ReplayGain TXXX frame (never silently truncating to `.first()`)
+    // Preserve every value in each ReplayGain TXXX frame.
     struct RgCand {
         origin: SourceOrigin,
         resolved_vals: Vec<String>,
@@ -4565,8 +4562,8 @@ fn build_replaygain_extra(
     }
     cands.sort_by_key(|c| c.origin.priority_key());
 
-    // Deduplicate ONLY element-by-element identical value lists (identical ID3v2 + APEv2 merged without conflict,
-    // while multi-value `["-6.00 dB", "-8.00 dB"]` is NEVER merged with `["-6.00 dB"]`!)
+    // Merge ID3v2 and APEv2 candidates only if their complete value lists match.
+    // For example, `["-6.00 dB", "-8.00 dB"]` differs from `["-6.00 dB"]`.
     let mut distinct: Vec<RgCand> = Vec::new();
     for item in cands {
         if merge_equivalent(&mut distinct, item,
@@ -5030,7 +5027,7 @@ fn build_url_extra(
     extras: &mut Vec<ExtraItem>,
 ) {
     let display_name = friendly_frame_name(frame_id);
-    // Note: WOAR/WCOM allow multiple URLs in ID3v2.4; deduplicate identical URIs (exact byte/string match, NO Unicode NFC).
+    // Note: WOAR/WCOM allow multiple URLs in ID3v2.4; deduplicate identical URIs (exact byte/string match, no Unicode NFC).
     let allows_multiple = matches!(frame_id, "WOAR" | "WCOM");
     let mut distinct: Vec<&(SourceOrigin, String, FrameStatusFlags)> = Vec::new();
     for item in group {
@@ -5443,7 +5440,7 @@ fn build_sylt_extra(
         return;
     }
 
-    // Build informative previews highlighting fragment timestamps, format, and first difference!
+    // Build informative previews highlighting fragment timestamps, format, and first difference.
     let fmt_unit = |tf: u8| if tf == 2 { "мс" } else { "MPEG-кадры" };
     let first_diff_idx = if distinct.len() > 1 {
         let max_len = distinct.iter().map(|d| d.resolved_frags.len()).max().unwrap_or(0);
@@ -6142,7 +6139,7 @@ fn build_keyed_opaque_extra(
         format!("{base_name}: {key}")
     };
 
-    // Extract raw logical payload for each candidate and deduplicate identical payloads!
+    // Extract raw logical payload for each candidate and deduplicate identical payloads.
     let mut distinct: Vec<(SourceOrigin, &RawId3v2Frame, BlobData, Option<[u8; 10]>, String)> =
         Vec::new();
     for (origin, f) in group {
@@ -6226,7 +6223,7 @@ fn build_keyed_opaque_extra(
     // UFID and PRIV are keyed by owner, POPM by email. Two different records with the same key
     // conflict unless the format allows both; identical records merge.
     // In ID3v2.4: UFID, POPM, GEOB require unique owner/email/description; PRIV technically allows
-    // multiple with different contents, whereas UFID/POPM/GEOB do NOT!
+    // multiple with different contents, whereas UFID/POPM/GEOB do not.
     if frame_id == "PRIV" {
         for (origin, f, blob, exact_hdr, preview) in distinct {
             let sub_fp = blob.sha256();
@@ -6364,7 +6361,7 @@ fn resolve_pictures(
         }
     }
 
-    // Add other pictures to `extras` (managed ONLY in Additional Metadata)
+    // Add other pictures to `extras` (managed only in Additional Metadata)
     for (idx, p) in distinct_others.iter().enumerate() {
         let sha = p.data.sha256();
         let desc_nfc = decoded_description(&p.origin, &p.description, decisions);
@@ -6467,7 +6464,7 @@ fn resolve_pictures(
         });
     }
 
-    // 2. Resolve front cover (type 3, managed ONLY in main form)
+    // 2. Resolve front cover (type 3, managed only in main form)
     let mut front_win_pos: Option<(u64, usize)> = None;
     let front_cover = match front_edit {
         FieldEdit::Clear => None,
@@ -6596,7 +6593,7 @@ fn add_picture_constraints(
         .collect();
     //    - At most one type 1 (32x32 PNG icon)
     //    - At most one type 2 (other file icon)
-    //    - All kept pictures must have distinct NFC descriptions!
+    //    - All kept pictures must have distinct NFC descriptions.
     let type1_count = kept_other_descs.iter().filter(|(_, _, t)| *t == 1).count();
     if type1_count > 1 {
         decision_items.push(DecisionItem {
@@ -6620,7 +6617,7 @@ fn add_picture_constraints(
         });
     }
 
-    // Check duplicate NFC descriptions across ALL kept pictures (front cover + kept other pictures)
+    // Check duplicate NFC descriptions across all kept pictures (front cover + kept other pictures)
     let mut desc_owners: HashMap<String, Vec<String>> = HashMap::new();
     if let Some(fc) = front_cover {
         if fc.is_user_replaced {

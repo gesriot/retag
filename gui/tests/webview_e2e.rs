@@ -1,12 +1,12 @@
-//! Autonomous reproducible end-to-end test driving the REAL macOS `tao` + `wry` WKWebView
+//! Autonomous reproducible end-to-end test driving the real macOS `tao` + `wry` WKWebView
 //! with genuine bidirectional IPC (`window.ipc.postMessage` <-> `handle_ipc_raw` <-> `evaluate_script`).
 //!
-//! Uses ONLY synthetic MP3 files generated in a temporary directory (zero dependency on private files
-//! in `dist/`!). Runs with `harness = false` directly on macOS's main thread.
+//! Uses only synthetic MP3 files generated in a temporary directory (zero dependency on private files
+//! in `dist/`). Runs with `harness = false` directly on macOS's main thread.
 //!
 //! Covers:
 //! 1. Empty window visual rules (title "Retag", 15.5px header without second "Retag", center drop zone only)
-//! 2. Drag highlight, mixed folder+file drop deduplication, subfolder modal OFF by default, cancel/confirm
+//! 2. Drag highlight, mixed folder+file drop deduplication, subfolder modal off by default, cancel/confirm
 //! 3. Non-overlapping toasts verified via `document.elementFromPoint` at exact center of `#btnSave`
 //! 4. Batch empty/whitespace Replace protection (album/year/disc/artists) preserving individual values
 //! 5. 4-file synthetic batch edit + 2 artists (+ blank row) + autonumber `01/4`–`04/4` + 1-click save + Unchanged 2nd save
@@ -14,22 +14,22 @@
 //! 7. Rapid <5ms single-file Title+Album input + immediate Save; batch group switch without cross-group leak
 //! 8. Real Cmd+E / Additional Metadata: empty `+ Композитор` writes nothing, `+ Жанр` auto-commits on "Готово",
 //!    live `updateSummary` preserves active typing, Cmd+S never bypasses open Summary, Cmd+Q `unsavedSave`
-//!    works while Summary is open including unsaved drafts outside the current selection!
+//!    works while Summary is open including unsaved drafts outside the current selection.
 //! 9. Encodings (CP1251), conflicts, checkboxes, "Разделить по /", both reload modes + ReloadMismatch UI
 //!    buttons, and T4 read-only "Оставить исходное значение" vs "Исключить кадр"
 //! 10. Full-clear server token security (forged token rejected, edit invalidates token, valid token writes P0)
-//!     + busy bar "Остановить" clickable OVER open Summary (`elementFromPoint`)
-//! 11. Disk Inspector (Cmd+I) single-only enforcement + XABC DLI logical payload ("Hello" = 5 bytes!) + clean close
+//!     + busy bar "Остановить" clickable over open Summary (`elementFromPoint`)
+//! 11. Disk Inspector (Cmd+I) single-only enforcement + XABC DLI logical payload ("Hello" = 5 bytes) + clean close
 //! 12. T9 scenarios in real WKWebView: 100 clean (1 click), 100 mixed (95 ready + 5 unconfirmed CP1251 in 2 clicks),
-//!     95 ready + 5 input errors (`13/12` / `202я`), 0 ready needing decision, P0 cancel, close blocked after partial write!
+//!     95 ready + 5 input errors (`13/12` / `202я`), 0 ready needing decision, P0 cancel, close blocked after partial write.
 //! 13. Task 03 Focus & Escape restoration on 4 files: click row -> Cmd+I -> Close -> Cmd+A -> Cmd+E -> Escape,
-//!     Cmd+A inside input selects text only, Escape safely closes Unsaved & Full-Clear without confirming!
+//!     Cmd+A inside input selects text only, Escape safely closes Unsaved & Full-Clear without confirming.
 //! 14. Task 03 Synthetic single-file `before.bin` probe (1-click Album edit preserving multi-value TDRC,
 //!     multi-value TXXX ReplayGain, and read-only TSSE with exact trailing NUL + flags)
 //! 15. Task 03 8-file group (`date`, `gain`, `sync`, `people`, `music`, `title`, `count`, `control`):
 //!     partial save writes 3 cleanly, skips 5 with unchanged bytes/mtime/drafts, then choosing candidate #1
-//!     for all 5 conflicts writes candidate #1 on disk and reopens cleanly!
-//! 16. Task 03 Full T9 typical 100-file group per spec lines 1060-1083 saved in <= 2 clicks through 1 Summary!
+//!     for all 5 conflicts writes candidate #1 on disk and reopens cleanly.
+//! 16. Task 03 Full T9 typical 100-file group per spec lines 1060-1083 saved in <= 2 clicks through 1 Summary.
 //! 17. Task 07 known and ambiguous tag damage, raw inspection, partial save, and guarded removal.
 //! 18. Task 08 ID3v1 field damage, confirmed tail layouts, selective encoding, and guarded removal after reload.
 //! 19. Task 09 source-bound exclusions, stale review actions, guarded edits, and partial saves.
@@ -1688,7 +1688,7 @@ fn main() {
     let audio = sample_mp3_audio();
 
     // Build 4 synthetic MP3s with GEOB + TSSE="Google" (+ XABC with DLI "Hello" on file 0)
-    // and differing initial albums (Альбом 1 on 0..2, Альбом 2 on 2..4) to test empty batch Replace!
+    // and differing initial albums (Альбом 1 on 0..2, Альбом 2 on 2..4) to test empty batch Replace.
     let mut synth4 = Vec::new();
     let synth_names = [
         "01_Как_мозг_выбирает_победителя_в_битве_глаз.mp3",
@@ -1778,7 +1778,7 @@ fn main() {
         fs::write(focus4_dir.join(format!("focus_{i:02}.mp3")), &bytes).unwrap();
     }
 
-    // Task 03 Synthetic single-file `before.bin` probe (100% synthetic, zero dist/ dependency!)
+    // Task 03 Synthetic single-file `before.bin` probe (100% synthetic, zero dist/ dependency).
     let audit03_audio = retag::mpeg::make_valid_mp3_frames(6);
     let before_bin_path = temp_root.join("synth_before_bin.mp3");
     {
@@ -1989,7 +1989,7 @@ fn main() {
                 ));
                 b
             }
-            // 60..70: Lennon/McCartney literal slash artist (no slash split prompt!)
+            // 60..70: Lennon/McCartney literal slash artist (no slash split prompt).
             6 => {
                 let mut b = make_v24_tag(&[
                     make_v24_frame("TIT2", [0, 0], &text_utf8(&format!("SlashTrack {i:02}"))),
@@ -2335,12 +2335,12 @@ fn main() {
                     None,
                 );
                 if should_exit {
-                    // Expected ONLY if our quit test explicitly succeeded (Phase::WaitUnsavedSaveFromSummaryDone)
+                    // Expected only if our quit test explicitly succeeded (Phase::WaitUnsavedSaveFromSummaryDone)
                     if ctx.phase == Phase::WaitUnsavedSaveFromSummaryDone {
                         eprintln!("[e2e] Confirmed clean ForceQuit ONLY after ALL unsaved drafts (selected + unselected) were saved!");
-                        // Verify both id1 & id2 saved on disk, then proceed to next test phases!
+                        // Verify both id1 & id2 saved on disk, then proceed to next test phases.
                         assert!(state.ws.lock().unwrap().unsaved_ids_in(None).is_empty());
-                        // Reset workspace and add complex files for §3.1!
+                        // Reset workspace and add complex files for §3.1.
                         let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                         state.ws.lock().unwrap().remove_entries(&all_ids);
                         let _ = proxy.send_event(UserEvent::NativeDrop {
@@ -2405,7 +2405,7 @@ fn main() {
                 match ctx.phase {
                     Phase::WaitInit => {
                         if *saw_init.lock().unwrap() && ctx.phase_entered.elapsed() > Duration::from_millis(200) {
-                            // Install test-only JS error listener & DOM selection helper (never in production code!)
+                            // Install test-only JS error listener & DOM selection helper (never in production code).
                             eval(
                                 r#"(() => {
                                     window.addEventListener('error', ev => {
@@ -2599,7 +2599,7 @@ fn main() {
 
                     Phase::WaitAllFourSelected => {
                         if state.selected_ids.len() == 4 && ctx.phase_entered.elapsed() > Duration::from_millis(120) {
-                            // Verify toast after adding files does NOT cover `#btnSave` center!
+                            // Verify toast after adding files does not cover `#btnSave` center.
                             eval(send_report_js("hitAfterAdd", "probeHitSave()"));
                             ctx.enter(Phase::CheckToastNotBlockingSaveAfterAdd);
                         }
@@ -2656,8 +2656,8 @@ fn main() {
                     Phase::WaitBrowseSummaryClosed => {
                         if !state.summary_open && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(120) {
                             ctx.pending_eval_sent = true;
-                            // Task 02 §1.1: "Разные значения" -> "Заменить" -> EMPTY input -> click Save directly!
-                            // Albums on ALL 4 files MUST be preserved intact!
+                            // Task 02 §1.1: "Разные значения" -> "Заменить" -> empty input -> click Save directly.
+                            // Albums on all 4 files must be preserved intact.
                             eval(
                                 r#"(async () => {
                                     $('bseg_album').children[1].click();
@@ -2728,7 +2728,7 @@ fn main() {
                         };
                         if ready && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(100) {
                             ctx.pending_eval_sent = true;
-                            // Task 02 §2: Immediately after autonumber toast, verify center of #btnSave via elementFromPoint!
+                            // Task 02 §2: Immediately after autonumber toast, verify center of #btnSave via elementFromPoint.
                             eval(send_report_js("hitAfterAutonum", "probeHitSave()"));
                             ctx.enter(Phase::CheckToastNotBlockingSaveAfterAutonum);
                         }
@@ -2809,7 +2809,7 @@ fn main() {
                             eval(send_report_js(
                                 "layout900",
                                 r#"(() => {
-                                    // Trigger 3 rapid toasts and verify #btnSave center is STILL unobstructed at 900x600!
+                                    // Trigger 3 rapid toasts and verify #btnSave center is still unobstructed at 900x600.
                                     app.toast('Уведомление 1', 'ok');
                                     app.toast('Уведомление 2', 'ok');
                                     app.toast('Уведомление 3', 'warn');
@@ -2931,7 +2931,7 @@ fn main() {
                                 assert_eq!(ws.entry(ctx.file_ids[2]).unwrap().edits.album, FieldEdit::Unchanged);
                                 assert_eq!(ws.entry(ctx.file_ids[3]).unwrap().edits.album, FieldEdit::Unchanged);
                             }
-                            // Select ONLY [id1], then trigger real Cmd+E menu action!
+                            // Select only [id1], then trigger real Cmd+E menu action.
                             let id1 = ctx.file_ids[0];
                             eval(format!("probeSelect([{id1}])"));
                             ctx.enter(Phase::WaitCmdEExtrasOpen);
@@ -2941,15 +2941,15 @@ fn main() {
                     Phase::WaitCmdEExtrasOpen => {
                         if state.selected_ids == vec![ctx.file_ids[0]] && !ctx.step_flag {
                             ctx.step_flag = true;
-                            // Exact Cmd+E native menu event!
+                            // Exact Cmd+E native menu event.
                             let _ = proxy.send_event(UserEvent::Menu("meta.extras".into()));
                         }
                         if state.summary_open && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(200) {
                             ctx.pending_eval_sent = true;
                             let id1 = ctx.file_ids[0];
                             // Click real "+ Жанр" and "+ Композитор" buttons:
-                            // Leave "+ Композитор" EMPTY, type "Джаз" in "+ Жанр" WITHOUT clicking "Добавить"!
-                            // Trigger live background `updateSummary` while focused -> verify "Джаз" & focus survive!
+                            // Leave "+ Композитор" empty, type "Джаз" in "+ Жанр" without clicking "Добавить".
+                            // Trigger live background `updateSummary` while focused -> verify "Джаз" & focus survive.
                             eval(format!(
                                 r#"(() => {{
                                     for (const label of ['+ Жанр', '+ Композитор']) {{
@@ -2959,7 +2959,7 @@ fn main() {
                                     g.focus();
                                     g.value = 'Джаз';
                                     g.dispatchEvent(new Event('input'));
-                                    // Simulate live background updateSummary while typing!
+                                    // Simulate live background updateSummary while typing.
                                     app.updateSummary(summaryData);
                                     const gAfter = $('newex_{id1}_TCON');
                                     window.ipc.postMessage(JSON.stringify({{
@@ -2975,7 +2975,7 @@ fn main() {
                             assert_eq!(rep["preservedVal"].as_str(), Some("Джаз"), "updateSummary must preserve active typing: {rep}");
                             assert_eq!(rep["preservedFocus"].as_bool(), Some(true), "updateSummary must preserve focus: {rep}");
                             assert_eq!(rep["emptyComp"].as_bool(), Some(true));
-                            // Trigger real Cmd+S while browse Summary is open -> MUST NOT bypass summary!
+                            // Trigger real Cmd+S while browse Summary is open -> must not bypass summary.
                             let _ = proxy.send_event(UserEvent::Menu("file.save".into()));
                             ctx.enter(Phase::WaitCmdEBlockedByCmdS);
                         }
@@ -2986,7 +2986,7 @@ fn main() {
                             ctx.pending_eval_sent = true;
                             assert!(state.summary_open, "Cmd+S must NOT bypass open Summary!");
                             assert!(!state.busy_saving, "Cmd+S must NOT start saving behind open browse Summary!");
-                            // Click "Готово" WITHOUT clicking "Добавить" -> "Джаз" MUST persist, empty TCOM must NOT!
+                            // Click "Готово" without clicking "Добавить" -> "Джаз" must persist, empty TCOM must not.
                             eval("closeSummaryModal()".into());
                             ctx.enter(Phase::WaitCmdEDonePreservedGenre);
                         }
@@ -3010,8 +3010,8 @@ fn main() {
                             }
                             eprintln!("[e2e] '+ Жанр' auto-commit on 'Готово', empty '+ Композитор' no-op, live updateSummary preservation & Cmd+S non-bypass verified!");
 
-                            // Task 02 §2: Open Summary on ONLY [id1] while BOTH id1 AND id2 (unselected!) have unsaved drafts,
-                            // then press Cmd+Q -> click "Сохранить изменения" -> BOTH id1 & id2 must save cleanly!
+                            // Task 02 §2: Open Summary on only [id1] while both id1 and id2 (unselected) have unsaved drafts,
+                            // then press Cmd+Q -> click "Сохранить изменения" -> both id1 & id2 must save cleanly.
                             let _ = proxy.send_event(UserEvent::Menu("meta.extras".into()));
                             ctx.enter(Phase::WaitSummaryOpenBeforeQuitPrompt);
                         }
@@ -3040,14 +3040,14 @@ fn main() {
                                 Some(2),
                                 "Quit prompt must include BOTH selected id1 AND unselected id2: {rep}"
                             );
-                            // Click "Сохранить изменения" while Summary was open!
+                            // Click "Сохранить изменения" while Summary was open.
                             eval("unsavedSave()".into());
                             ctx.enter(Phase::WaitUnsavedSaveFromSummaryDone);
                         }
                     }
 
                     Phase::WaitUnsavedSaveFromSummaryDone => {
-                        // ForceQuit event handler transitions us to WaitComplexFilesLoaded once all unsaved files save!
+                        // ForceQuit event handler transitions us to WaitComplexFilesLoaded once all unsaved files save.
                     }
 
                     Phase::WaitComplexFilesLoaded => {
@@ -3070,12 +3070,12 @@ fn main() {
                         let cid0 = ctx.complex_ids[0];
                         if state.selected_ids == vec![cid0] && !ctx.step_flag {
                             ctx.step_flag = true;
-                            // Trigger Cmd+S -> opens Summary because complex_0 has CP1251 encoding + TALB conflict!
+                            // Trigger Cmd+S -> opens Summary because complex_0 has CP1251 encoding + TALB conflict.
                             let _ = proxy.send_event(UserEvent::Menu("file.save".into()));
                         }
                         if state.summary_open && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(220) {
                             ctx.pending_eval_sent = true;
-                            // Resolve CP1251 encoding, accept conflict, apply "Разделить по /" for AC/DC via real buttons!
+                            // Resolve CP1251 encoding, accept conflict, apply "Разделить по /" for AC/DC via real buttons.
                             eval(format!(
                                 r#"(() => {{
                                     send({{cmd:'confirmSuggestedEncodings',ids:[{cid0}]}});
@@ -3083,13 +3083,13 @@ fn main() {
                                         .find(x => x.textContent.startsWith('Принять предложенный приоритет')).click();
                                     [...$('sumBody').querySelectorAll('button')]
                                         .find(x => x.textContent === 'Разделить по /').click();
-                                    // Edit COMM:eng: so we can test reload_reapply_edits mismatch resolution next!
+                                    // Edit COMM:eng: so we can test reload_reapply_edits mismatch resolution next.
                                     send({{cmd:'editExtra',fileId:{cid0},logicalKey:'COMM:eng:',kind:'comment',action:'set',value:'MyDraftComm'}});
                                 }})()"#
                             ));
                         }
                         if ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(380) {
-                            // Verify complex_0 is now Ready with split AC/DC -> ["AC", "DC"]!
+                            // Verify complex_0 is now Ready with split AC/DC -> ["AC", "DC"].
                             {
                                 let ws = state.ws.lock().unwrap();
                                 let a = ws.entry(cid0).unwrap().analysis.as_ref().unwrap();
@@ -3097,7 +3097,7 @@ fn main() {
                                 assert_eq!(a.album.as_deref(), Some("AlbumFirst"), "Conflict priority accept failed");
                                 assert_eq!(a.artists, vec!["AC", "DC"], "Slash split failed");
                             }
-                            // Now modify complex_0 on disk removing COMM:eng: and trigger reloadFiles(reapplyEdits:true)!
+                            // Now modify complex_0 on disk removing COMM:eng: and trigger reloadFiles(reapplyEdits:true).
                             let p0 = state.ws.lock().unwrap().entry(cid0).unwrap().path.clone();
                             let mut external_bytes = make_v24_tag(&[make_v24_frame("TIT2", [0, 0], &text_utf8("ExternalTitle"))]);
                             external_bytes.extend_from_slice(&sample_mp3_audio());
@@ -3112,7 +3112,7 @@ fn main() {
                         let has_mismatch = !state.ws.lock().unwrap().entry(cid0).unwrap().reload_mismatches.is_empty();
                         if has_mismatch && !ctx.pending_eval_sent {
                             ctx.pending_eval_sent = true;
-                            // Click real UI button "Применить правку" inside Summary!
+                            // Click real UI button "Применить правку" inside Summary.
                             eval(
                                 r#"void (async () => {
                                     const btn = Array.from($('sumBody').querySelectorAll('button')).find(b => b.textContent.includes('Применить правку'));
@@ -3133,9 +3133,9 @@ fn main() {
                         if ctx.pending_eval_sent
                             && state.ws.lock().unwrap().entry(cid0).unwrap().reload_mismatches.is_empty()
                         {
-                            // Also test reloadFiles(reapplyEdits:false) discards drafts cleanly!
+                            // Also test reloadFiles(reapplyEdits:false) discards drafts cleanly.
                             eval(format!("closeSummaryModal(); reloadFiles([{cid0}], false)"));
-                            // Select complex_1 (read-only TIT2) and edit its title to test read-only UI actions!
+                            // Select complex_1 (read-only TIT2) and edit its title to test read-only UI actions.
                             let cid1 = ctx.complex_ids[1];
                             eval(format!("probeSelect([{cid1}])"));
                             ctx.enter(Phase::WaitReadOnlyHandled);
@@ -3155,7 +3155,7 @@ fn main() {
                         }
                         if ctx.step_flag && state.summary_open && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(380) {
                             ctx.pending_eval_sent = true;
-                            // Click real UI button "Оставить исходное значение" for read-only TIT2!
+                            // Click real UI button "Оставить исходное значение" for read-only TIT2.
                             eval(
                                 r#"(() => {
                                     const btn = Array.from($('sumBody').querySelectorAll('button')).find(b => b.textContent.includes('Оставить исходное значение'));
@@ -3172,7 +3172,7 @@ fn main() {
                             eprintln!("[e2e] Encodings, conflicts, slash split, both reload modes, ReloadMismatch UI button, and read-only revert UI button verified!");
                             eval("closeSummaryModal()".into());
 
-                            // Full-clear forged token + valid token test on complex_0 (clean P4 with TIT2="ExternalTitle")!
+                            // Full-clear forged token + valid token test on complex_0 (clean P4 with TIT2="ExternalTitle").
                             let cid0 = ctx.complex_ids[0];
                             eval(format!(
                                 r#"(async () => {{
@@ -3236,7 +3236,7 @@ fn main() {
                             let p0 = state.ws.lock().unwrap().entry(cid0).unwrap().path.clone();
                             assert!(!fs::read(&p0).unwrap().starts_with(b"ID3"), "Confirmed P0 clear must remove ID3");
 
-                            // Check "Остановить" button sits ABOVE an open Summary modal (`elementFromPoint`)!
+                            // Check "Остановить" button sits above an open Summary modal (`elementFromPoint`).
                             eval(format!(
                                 r#"(() => {{
                                     send({{cmd:'openSummary',ids:[{cid0}],forSave:true}});
@@ -3265,7 +3265,7 @@ fn main() {
                         if let Some(rep) = ctx.take_report("stopAboveSum") {
                             assert_eq!(rep["hitStop"].as_bool(), Some(true), "Busy 'Остановить' must be clickable ABOVE open Summary!");
 
-                            // Add synth4[0] (has XABC with DLI "Hello") to test Disk Inspector Cmd+I + DLI logical view!
+                            // Add synth4[0] (has XABC with DLI "Hello") to test Disk Inspector Cmd+I + DLI logical view.
                             let _ = proxy.send_event(UserEvent::NativeDrop {
                                 paths: vec![ctx.synth4[0].path.clone()],
                                 position: None,
@@ -3304,7 +3304,7 @@ fn main() {
                         let dli_id = state.ws.lock().unwrap().entries.last().unwrap().id;
                         if state.selected_ids == vec![dli_id] && !ctx.step_flag {
                             ctx.step_flag = true;
-                            // Exact Cmd+I native menu event!
+                            // Exact Cmd+I native menu event.
                             let _ = proxy.send_event(UserEvent::Menu("meta.inspect".into()));
                         }
                         if ctx.step_flag && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(260) {
@@ -3313,7 +3313,7 @@ fn main() {
                                 "inspDli",
                                 r#"(() => {
                                     const open = $('inspectModal').classList.contains('on');
-                                    // Find the XABC row's paginated bytes button!
+                                    // Find the XABC row's paginated bytes button.
                                     const rows = Array.from($('inspModalBody').querySelectorAll('tr'));
                                     const xRow = rows.find(tr => tr.textContent.includes('XABC'));
                                     const btn = xRow ? xRow.querySelector('button[onclick*="openRawPager"]') : null;
@@ -3357,7 +3357,7 @@ fn main() {
                     Phase::WaitInspectorClosed => {
                         if state.active_inspect_file_id.is_none() && ctx.phase_entered.elapsed() > Duration::from_millis(100) {
                             eprintln!("[e2e] Cmd+I Disk Inspector + XABC DLI logical payload ('Hello' = 5 bytes) + clean close verified!");
-                            // Clear workspace for T9 real WKWebView scenarios!
+                            // Clear workspace for T9 real WKWebView scenarios.
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
                             let paths: Vec<PathBuf> = (0..100)
@@ -3402,7 +3402,7 @@ fn main() {
                             && state.ws.lock().unwrap().entry(ctx.t9_clean_ids[0]).unwrap().analysis.as_ref().unwrap().album.as_deref() == Some("T9 Clean 100");
                         if done {
                             eprintln!("[e2e] T9: 100 clean files saved in 1 click without Summary!");
-                            // Now add 5 CP1251 files, select 95 clean + 5 CP1251 = 100 mixed group!
+                            // Now add 5 CP1251 files, select 95 clean + 5 CP1251 = 100 mixed group.
                             let enc_paths: Vec<PathBuf> = (0..5)
                                 .map(|i| ctx.t9_enc_dir.join(format!("e_{i:02}.mp3")))
                                 .collect();
@@ -3424,7 +3424,7 @@ fn main() {
                             let mut mix100: Vec<u64> = ctx.t9_clean_ids[0..95].to_vec();
                             mix100.extend_from_slice(&ctx.t9_enc_ids);
                             let mix_j = serde_json::to_string(&mix100).unwrap();
-                            // Select 95 clean + 5 CP1251, batch edit album -> Click 1 ("Проверить и сохранить") opens Summary!
+                            // Select 95 clean + 5 CP1251, batch edit album -> Click 1 ("Проверить и сохранить") opens Summary.
                             eval(format!(
                                 r#"(() => {{
                                     send({{cmd:'select',ids:{mix_j}}});
@@ -3443,7 +3443,7 @@ fn main() {
                     Phase::T9ConfirmMixed95SaveTwoClicks => {
                         if state.summary_open && !ctx.step_flag && ctx.phase_entered.elapsed() > Duration::from_millis(220) {
                             ctx.step_flag = true;
-                            // Click 2: click real primary save button in Summary ("Сохранить готовые – 95 файлов, пропустить 5")!
+                            // Click 2: click real primary save button in Summary ("Сохранить готовые – 95 файлов, пропустить 5").
                             eval(
                                 r#"(() => {
                                     const btn = $('sumFoot').querySelector('button.primary');
@@ -3460,12 +3460,12 @@ fn main() {
                             && !state.busy_saving
                             && ctx.phase_entered.elapsed() > Duration::from_millis(500)
                         {
-                            // Verify 95 clean saved, 5 CP1251 STILL unsaved/unconverted!
+                            // Verify 95 clean saved, 5 CP1251 still unsaved/unconverted.
                             let unsaved = state.ws.lock().unwrap().unsaved_ids_in(None);
                             assert_eq!(unsaved.len(), 5, "5 skipped CP1251 files must remain unsaved after partial save!");
                             eprintln!("[e2e] T9: 100 mixed (95 ready + 5 unconfirmed CP1251) saved 95 in 2 clicks, skipped 5!");
 
-                            // Trigger CloseRequested after partial save -> MUST block close and open #unsavedModal!
+                            // Trigger CloseRequested after partial save -> must block close and open #unsavedModal.
                             state.pending_close_check = true;
                             eval("app.flushBeforeClose()".into());
                             ctx.enter(Phase::T9CheckCloseBlockedAfterPartial);
@@ -3485,7 +3485,7 @@ fn main() {
                             assert_eq!(rep["count"].as_u64(), Some(5));
                             eval("closeModal('unsavedModal');".into());
 
-                            // T9: Test 0 ready needing decision (5 CP1251 only) + 95 ready + 5 input errors (13/12 & 202я)!
+                            // T9: Test 0 ready needing decision (5 CP1251 only) + 95 ready + 5 input errors (13/12 & 202я).
                             let enc_j = serde_json::to_string(&ctx.t9_enc_ids).unwrap();
                             eval(format!(
                                 r#"(() => {{
@@ -3513,7 +3513,7 @@ fn main() {
                             assert_eq!(rep["btnDisabled"].as_bool(), Some(true), "0 ready must disable primary save button while allowing decisions!");
                             eval("closeSummaryModal()".into());
 
-                            // Now test 95 clean ready + 5 input errors (`13/12` & `202я`)!
+                            // Now test 95 clean ready + 5 input errors (`13/12` & `202я`).
                             {
                                 let mut ws = state.ws.lock().unwrap();
                                 ws.replace_batch_field(&ctx.t9_clean_ids, FormField::Album, "T9 InputErr Mix");
@@ -3537,7 +3537,7 @@ fn main() {
                             && state.ws.lock().unwrap().entry(ctx.t9_clean_ids[0]).unwrap().analysis.as_ref().unwrap().album.as_deref() == Some("T9 InputErr Mix")
                             && !state.ws.lock().unwrap().entry(ctx.t9_clean_ids[0]).unwrap().has_unsaved_changes()
                         {
-                            // Verify 95 saved, 5 input-error files kept their drafts (including 13/12 & 202я)!
+                            // Verify 95 saved, 5 input-error files kept their drafts (including 13/12 & 202я).
                             {
                                 let ws = state.ws.lock().unwrap();
                                 assert_eq!(ws.entry(ctx.t9_clean_ids[95]).unwrap().edits.track, FieldEdit::Set("13/12".into()));
@@ -3545,7 +3545,7 @@ fn main() {
                             }
                             eprintln!("[e2e] T9: 0-ready Summary & 95-ready + 5-input-errors (13/12 & 202я) verified!");
 
-                            // T9: Full-clear P0 cancel preserves drafts & file on disk!
+                            // T9: Full-clear P0 cancel preserves drafts & file on disk.
                             let id_p0 = ctx.t9_clean_ids[0];
                             {
                                 let mut ws = state.ws.lock().unwrap();
@@ -3576,7 +3576,7 @@ fn main() {
                             assert!(fs::read(&p_p0).unwrap().starts_with(b"ID3"), "Cancelled P0 clear must keep file intact!");
                             eprintln!("[e2e] T9: Full-clear P0 cancel verified (drafts & file intact)!");
 
-                            // Proceed to Task 03 Focus & Escape chain on 4 files!
+                            // Proceed to Task 03 Focus & Escape chain on 4 files.
                             eval("closeModal('reportModal');".into());
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
@@ -3624,7 +3624,7 @@ fn main() {
                             && ctx.phase_entered.elapsed() > Duration::from_millis(120)
                         {
                             ctx.step_flag = true;
-                            // Verify #vlist focused, then dispatch real Cmd+I keydown!
+                            // Verify #vlist focused, then dispatch real Cmd+I keydown.
                             eval(send_report_js(
                                 "focusBeforeI",
                                 r#"(() => {
@@ -3645,7 +3645,7 @@ fn main() {
                             && state.active_inspect_file_id == Some(ctx.focus4_ids[0])
                             && ctx.phase_entered.elapsed() > Duration::from_millis(260)
                         {
-                            // Click real "Закрыть" button inside #inspectModal!
+                            // Click real "Закрыть" button inside #inspectModal.
                             eval(send_report_js(
                                 "focusCloseI",
                                 r#"(() => {
@@ -3671,7 +3671,7 @@ fn main() {
                                 Some("vlist"),
                                 "Closing Disk Inspector must restore focus to #vlist!"
                             );
-                            // Now dispatch real Cmd+A keydown on document!
+                            // Now dispatch real Cmd+A keydown on document.
                             eval(
                                 r#"(() => {
                                     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }));
@@ -3686,7 +3686,7 @@ fn main() {
                             && ctx.phase_entered.elapsed() > Duration::from_millis(180)
                         {
                             ctx.pending_eval_sent = true;
-                            // Verify no HTML chrome text selected, then dispatch real Cmd+E!
+                            // Verify no HTML chrome text selected, then dispatch real Cmd+E.
                             eval(send_report_js(
                                 "focusAfterA",
                                 r#"(() => {
@@ -3713,7 +3713,7 @@ fn main() {
                         }
                         if state.summary_open && !ctx.step_flag && ctx.phase_entered.elapsed() > Duration::from_millis(180) {
                             ctx.step_flag = true;
-                            // Verify Summary opened for all 4 files, then press real Escape!
+                            // Verify Summary opened for all 4 files, then press real Escape.
                             eval(send_report_js(
                                 "focusCmdEEsc",
                                 r#"(() => {
@@ -3735,8 +3735,8 @@ fn main() {
                                 Some("vlist"),
                                 "Escape from Summary must restore focus to #vlist!"
                             );
-                            // Now test Cmd+A inside #bf_album input selects input text (NOT rows/page),
-                            // and Escape on #unsavedModal & #fullClearModal does NOT confirm destructive actions!
+                            // Now test Cmd+A inside #bf_album input selects input text (not rows/page),
+                            // and Escape on #unsavedModal & #fullClearModal does not confirm destructive actions.
                             eval(send_report_js(
                                 "focusInputA",
                                 r#"(() => {
@@ -3760,7 +3760,7 @@ fn main() {
                         if let Some(rep) = ctx.take_report("focusInputA") {
                             assert_eq!(rep["s0"].as_u64(), Some(0), "Cmd+A inside input must select from 0!");
                             assert_eq!(rep["s1"].as_u64(), Some(9), "Cmd+A inside input must select full input text!");
-                            // Trigger #unsavedModal by requesting removal of the 4 modified files!
+                            // Trigger #unsavedModal by requesting removal of the 4 modified files.
                             let ids_j = serde_json::to_string(&ctx.focus4_ids).unwrap();
                             eval(format!(
                                 r#"setTimeout(() => send({{cmd:'requestRemove',ids:{ids_j}}}), 100);"#
@@ -3781,13 +3781,13 @@ fn main() {
                         if let Some(rep) = ctx.take_report("focusEscUnsaved") {
                             assert_eq!(rep["wasOpen"].as_bool(), Some(true), "RequestRemove with drafts must open #unsavedModal!");
                             assert_eq!(rep["isClosed"].as_bool(), Some(true), "Escape must close #unsavedModal!");
-                            // Verify ALL 4 files AND ALL 4 drafts are STILL intact (Escape did NOT discard/remove)!
+                            // Verify all 4 files and all 4 drafts are still intact (Escape did not discard/remove).
                             let ws = state.ws.lock().unwrap();
                             assert_eq!(ws.entries.len(), 4, "Escape on #unsavedModal must NOT remove files!");
                             assert_eq!(ws.unsaved_ids_in(None).len(), 4, "Escape on #unsavedModal must NOT lose edits!");
                             drop(ws);
 
-                            // Also verify Escape on #fullClearModal cancels P0 without deleting tags!
+                            // Also verify Escape on #fullClearModal cancels P0 without deleting tags.
                             let f0 = ctx.focus4_ids[0];
                             {
                                 let mut ws = state.ws.lock().unwrap();
@@ -3824,7 +3824,7 @@ fn main() {
                             );
                             eprintln!("[e2e] Task 03 Focus & Escape chain verified (row -> Cmd+I -> Close -> Cmd+A -> Cmd+E -> Escape + input Cmd+A + safe modal Escapes)!");
 
-                            // Clear workspace and proceed to synthetic single-file `before.bin` probe!
+                            // Clear workspace and proceed to synthetic single-file `before.bin` probe.
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
                             state.selected_ids.clear();
@@ -3900,7 +3900,7 @@ fn main() {
                             assert_eq!(tsse.2, b"\x03Google\x00", "Read-only TSSE payload (incl. trailing NUL) must be preserved verbatim!");
                             eprintln!("[e2e] Task 03 Synthetic before.bin single-file 1-click Album edit verified byte-for-byte!");
 
-                            // Clear workspace and drop the 8-file group!
+                            // Clear workspace and drop the 8-file group.
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
                             state.selected_ids.clear();
@@ -3941,7 +3941,7 @@ fn main() {
                                     }
                                 }
                             }
-                            // Select all 8, batch set Album="Album", click #btnSave -> Summary opens!
+                            // Select all 8, batch set Album="Album", click #btnSave -> Summary opens.
                             eval(
                                 r#"(() => {
                                     selectAllRows();
@@ -3961,7 +3961,7 @@ fn main() {
                     Phase::Audit03PartialSave3Of8 => {
                         if state.summary_open && !ctx.step_flag && ctx.phase_entered.elapsed() > Duration::from_millis(220) {
                             ctx.step_flag = true;
-                            // Verify Summary shows 3 ready + 5 needing decision, click primary CTA WITHOUT resolving!
+                            // Verify Summary shows 3 ready + 5 needing decision, click primary CTA without resolving.
                             eval(send_report_js(
                                 "audit03PartialSummary",
                                 r#"(() => {
@@ -3982,7 +3982,7 @@ fn main() {
                             assert_eq!(rep["readyN"].as_u64(), Some(3), "Expected 3 ready (date, gain, control)!");
                             assert_eq!(rep["notReadyN"].as_u64(), Some(5), "Expected 5 needing decision!");
                             assert_eq!(rep["confN"].as_u64(), Some(5), "Expected 5 blocking conflicts!");
-                            // Verify EVERY conflict has 2 visibly distinct previews!
+                            // Verify every conflict has 2 visibly distinct previews.
                             for item in rep["previews"].as_array().unwrap() {
                                 let cands = item["cands"].as_array().unwrap();
                                 assert_eq!(cands.len(), 2);
@@ -3999,7 +3999,7 @@ fn main() {
                             && !state.busy_saving
                             && ctx.phase_entered.elapsed() > Duration::from_millis(550)
                         {
-                            // Verify disk bytes, mtime, audio tails, and preserved drafts for ALL 8 files!
+                            // Verify disk bytes, mtime, audio tails, and preserved drafts for all 8 files.
                             let ws = state.ws.lock().unwrap();
                             for (name, path, orig_bytes, orig_mtime) in &ctx.audit03_files {
                                 let cur_bytes = fs::read(path).unwrap();
@@ -4063,7 +4063,7 @@ fn main() {
                             drop(ws);
                             eprintln!("[e2e] Task 03 8-file group partial save verified: 3 saved intact, 5 skipped with identical bytes/mtime & preserved drafts!");
 
-                            // Now close any save report modal, select the 5 skipped files, and open Summary to choose candidate #1!
+                            // Now close any save report modal, select the 5 skipped files, and open Summary to choose candidate #1.
                             let s_j = serde_json::to_string(&skipped_ids).unwrap();
                             eval(format!(
                                 r#"(() => {{
@@ -4079,7 +4079,7 @@ fn main() {
                     Phase::Audit03OpenSummaryAndChooseSecondVariant => {
                         if state.summary_open && !ctx.step_flag && ctx.phase_entered.elapsed() > Duration::from_millis(200) {
                             ctx.step_flag = true;
-                            // Click the 2nd radio button (index 1) in EVERY .conf-card!
+                            // Click the 2nd radio button (index 1) in every .conf-card.
                             eval(
                                 r#"(() => {
                                     const cards = Array.from(document.querySelectorAll('#sumBody .conf-card'));
@@ -4095,7 +4095,7 @@ fn main() {
                             );
                         }
                         if ctx.step_flag && !ctx.pending_eval_sent && ctx.phase_entered.elapsed() > Duration::from_millis(550) {
-                            // Verify all 5 are now Ready, then click Save CTA in Summary!
+                            // Verify all 5 are now Ready, then click Save CTA in Summary.
                             let all_ready = {
                                 let ws = state.ws.lock().unwrap();
                                 ws.entries.iter().all(|e| e.readiness() == retag::model::ReadinessKind::Ready)
@@ -4114,7 +4114,7 @@ fn main() {
                             && ctx.phase_entered.elapsed() > Duration::from_millis(450)
                             && state.ws.lock().unwrap().unsaved_ids_in(None).is_empty();
                         if done {
-                            // Verify on disk ALL 5 files now contain candidate #1 (2nd variant) + TALB="Album"!
+                            // Verify on disk all 5 files now contain candidate #1 (2nd variant) + TALB="Album".
                             for (name, path, _, _) in &ctx.audit03_files {
                                 let cur = fs::read(path).unwrap();
                                 assert!(cur.ends_with(&ctx.audit03_audio), "Audio tail mismatch on {name}!");
@@ -4141,7 +4141,7 @@ fn main() {
                                 }
                             }
                             eprintln!("[e2e] Task 03 5 conflicting files saved with 2nd variant verified on disk! Reopening...");
-                            // Remove all & reopen the 5 files to verify clean reopen!
+                            // Remove all & reopen the 5 files to verify clean reopen.
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
                             state.selected_ids.clear();
@@ -4179,7 +4179,7 @@ fn main() {
                             }
                             eprintln!("[e2e] Task 03 5 resolved files reopened cleanly with candidate #1 intact!");
 
-                            // Clear workspace and drop the Full T9 Typical 100-file group!
+                            // Clear workspace and drop the Full T9 Typical 100-file group.
                             let all_ids: Vec<u64> = state.ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             state.ws.lock().unwrap().remove_entries(&all_ids);
                             state.selected_ids.clear();
@@ -4193,7 +4193,7 @@ fn main() {
 
                     // =====================================================================
                     // Task 03: Full T9 Typical 100-File Group (spec lines 1060-1083)
-                    // Saved in <= 2 clicks through a SINGLE Summary!
+                    // Saved in <= 2 clicks through a single Summary.
                     // =====================================================================
                     Phase::T9TypicalLoad100 => {
                         let ready = {
@@ -4217,7 +4217,7 @@ fn main() {
                                     );
                                 }
                             }
-                            // Select all 100, batch-edit Album, Click 1: #btnSave!
+                            // Select all 100, batch-edit Album, Click 1: #btnSave.
                             eval(
                                 r#"(() => {
                                     selectAllRows();
@@ -4237,7 +4237,7 @@ fn main() {
                     Phase::T9TypicalSave100TwoClicks => {
                         if state.summary_open && !ctx.step_flag && ctx.phase_entered.elapsed() > Duration::from_millis(250) {
                             ctx.step_flag = true;
-                            // Verify SINGLE Summary shows 100/100 ready, 0 blocking decisions, then Click 2!
+                            // Verify single Summary shows 100/100 ready, 0 blocking decisions, then Click 2.
                             eval(send_report_js(
                                 "t9TypicalSum",
                                 r#"(() => {
@@ -4264,7 +4264,7 @@ fn main() {
                             && ctx.phase_entered.elapsed() > Duration::from_millis(700)
                             && state.ws.lock().unwrap().unsaved_ids_in(None).is_empty()
                         {
-                            // Independently inspect representative files from all 10 categories on disk!
+                            // Independently inspect representative files from all 10 categories on disk.
                             for &idx in &[0usize, 10, 20, 21, 30, 40, 41, 50, 60, 70, 80, 81, 90] {
                                 let p = &ctx.t9_typical_paths[idx];
                                 let raw = fs::read(p).unwrap();

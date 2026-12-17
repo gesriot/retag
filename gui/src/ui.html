@@ -137,7 +137,7 @@
   .menu-item .kbd { font-size: 11px; color: var(--muted); }
   .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
 
-  /* Empty Home View: ONLY the centered drop zone with icon and prompt text */
+  /* Empty Home View: only the centered drop zone with icon and prompt text */
   .home-wrap {
     flex: 1; display: flex; align-items: center; justify-content: center; padding: 28px;
   }
@@ -495,7 +495,7 @@
     <button class="sm" id="busyCancelBtn" onclick="cancelActiveBusy()">Остановить</button>
   </div>
 
-  <!-- Home Empty State: ONLY drop zone with icon and prompt -->
+  <!-- Home Empty State: only drop zone with icon and prompt -->
   <div class="home-wrap" id="homeWrap">
     <div class="home-card" id="homeDropZone">
       <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -554,7 +554,7 @@
   </div>
 </div>
 
-<!-- Modal 1: Add Folder Options (include_subfolders OFF by default) -->
+<!-- Modal 1: Add Folder Options (include_subfolders off by default) -->
 <div class="modal-backdrop" id="folderModal">
   <div class="modal-card">
     <div class="modal-head">
@@ -577,7 +577,7 @@
   </div>
 </div>
 
-<!-- Modal 1b: Dropped Folders Options (asks ONCE per dropped batch, no second path picker) -->
+<!-- Modal 1b: Dropped Folders Options (asks once per dropped batch, no second path picker) -->
 <div class="modal-backdrop" id="dropFolderModal">
   <div class="modal-card">
     <div class="modal-head">
@@ -742,7 +742,7 @@
   </div>
 </div>
 
-<!-- Modal 8: Paginated Raw Hex / Logical Payload Viewer (reaches exact last byte!) -->
+<!-- Modal 8: Paginated Raw Hex / Logical Payload Viewer (reaches exact last byte) -->
 <div class="modal-backdrop" id="rawSliceModal">
   <div class="modal-card wide">
     <div class="modal-head">
@@ -808,10 +808,10 @@ const sentFormInputs = new Map();
 let formInputTimer = null;
 let focusAddedArtist = null;
 
-// Local empty extra editors opened via "+" without writing placeholder values until user enters text!
+// Local empty extra editors opened via "+" without writing placeholder values until user enters text.
 // Key: `${fileId}:${logicalKey}` -> { fileId, logicalKey, kind, text }
 const localNewExtras = new Map();
-// Active inline drafts inside existing extra editors in Summary so background updates & close never lose typing!
+// Active inline drafts inside existing extra editors in Summary so background updates & close never lose typing.
 // Key: safeId -> { fileId, logicalKey, kind, values, value, dirty }
 const inlineExtraDrafts = new Map();
 
@@ -986,7 +986,7 @@ function closeModal(id) {
     return;
   }
 
-  // Returning to main window: restore an editable input if user was typing, otherwise return focus to #vlist!
+  // Returning to main window: restore an editable input if user was typing, otherwise return focus to #vlist.
   if (prev && document.contains(prev) && prev.offsetParent !== null && !prev.disabled && isEditableElement(prev)) {
     prev.focus({ preventScroll: true });
     return;
@@ -1117,7 +1117,7 @@ function toggleAppMenu(e) {
 function closeAppMenu() { $('appMenu').classList.remove('on'); }
 document.addEventListener('click', () => closeAppMenu());
 
-// Prevent WKWebView from navigating on file drag/drop while leaving text drag inside inputs intact!
+// Prevent WKWebView from navigating on file drag/drop while leaving text drag inside inputs intact.
 document.addEventListener('dragover', (e) => {
   if (e.dataTransfer && e.dataTransfer.types && Array.from(e.dataTransfer.types).includes('Files')) {
     e.preventDefault();
@@ -1138,7 +1138,7 @@ function flushSummaryInlineEditors() {
   for (const [key, item] of localNewExtras) {
     if (!pendingExtraDiscards.has(key) && newExtraValue(item).length) commitNewExtra(key);
   }
-  // 2. Commit all dirty inline drafts of existing extra editors (genres/composers/comment/lyrics)!
+  // 2. Commit all dirty inline drafts of existing extra editors (genres/composers/comment/lyrics).
   if (inlineExtraDrafts.size > 0) {
     const drafts = Array.from(inlineExtraDrafts.entries());
     for (const [safeId, dr] of drafts) {
@@ -1562,7 +1562,7 @@ function renderInspector() {
       html += `<div><button class="sm" onclick="openAutonumberModal()">Автонумерация…</button></div>`;
     }
 
-    // 6. Front Cover (type 3 ONLY)
+    // 6. Front Cover (type 3 only)
     html += `<div class="field">
       <div class="field-head"><label class="flabel">Передняя обложка</label></div>
       <div class="cover-box">
@@ -1875,7 +1875,7 @@ function reloadFiles(ids, reapplyEdits) {
 }
 
 function triggerMenuSave() {
-  // Never bypass an open confirmation or Summary modal with Cmd+S!
+  // Never bypass an open confirmation or Summary modal with Cmd+S.
   if (pendingMetadataOpen || $('fullClearModal').classList.contains('on')
       || $('unsavedModal').classList.contains('on')
       || $('dropFolderModal').classList.contains('on')) {
@@ -2088,7 +2088,7 @@ function renderSummaryModal() {
   const d = summaryData;
   if (!d) return;
 
-  // Preserve active input focus, selection & value if a background sync updates Summary while typing!
+  // Preserve active input focus, selection & value if a background sync updates Summary while typing.
   const textEditors = new Map();
   const sumBodyEl = $('sumBody');
   const scrollTop = sumBodyEl.scrollTop;
@@ -2414,7 +2414,7 @@ function renderSummaryModal() {
     html += `</div></details>`;
   }
 
-  // Render local empty new-extra editors opened via "+" (NO placeholder writes until user types!)
+  // Render local empty new-extra editors opened via "+" (no placeholder writes until user types).
   if (localNewExtras.size > 0) {
     for (const [k, ne] of localNewExtras.entries()) {
       const safeId = `newex_${ne.fileId}_${ne.logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
@@ -2498,7 +2498,7 @@ function renderSummaryModal() {
   }
   sumBodyEl.scrollTop = scrollTop;
 
-  // Restore focus & cursor inside Summary editors across background updates!
+  // Restore focus & cursor inside Summary editors across background updates.
   const focused = savedFocus && restoreListFocus(sumBodyEl,savedFocus.id,savedFocus.listRow);
   if (focused && !focused.disabled) {
     const el = focused;
@@ -2572,10 +2572,10 @@ function commitExtraText(fileId, logicalKey, kind, safeId) {
   send({ cmd: 'editExtra', fileId, logicalKey, kind, action: draft.value.length ? 'set' : 'clear', value: draft.value });
 }
 
-// "+" in Additional Metadata: opens an EMPTY local editor without writing placeholders or overwriting existing data!
+// "+" in Additional Metadata: opens an empty local editor without writing placeholders or overwriting existing data.
 function openNewExtraEditor(fileId, logicalKey, kind) {
   openSummarySections.add('secExtras');
-  // If item already exists in summaryData, focus its existing editor without overwriting!
+  // If item already exists in summaryData, focus its existing editor without overwriting.
   const safeExisting = `ex_${fileId}_${logicalKey.replace(/[^a-zA-Z0-9]/g, '_')}`;
   if (summaryData) {
     for (const cat of summaryData.extraCategories) {
@@ -2704,7 +2704,7 @@ function unsavedSave() {
   });
 }
 
-// Disk Inspector ("Все данные файла" – ONLY for 1 selected MP3!)
+// Disk Inspector ("Все данные файла" – only for 1 selected MP3).
 function openSelectedDiskInspector() {
   const ids = selectionIds();
   if (ids.length !== 1 || $('summaryModal').classList.contains('on')) return;
@@ -3261,7 +3261,7 @@ const app = {
   toast(msg, level) {
     const box = $('toasts');
     if (!box) return;
-    // Deduplicate identical active message and cap accumulation at 2 visible toasts!
+    // Deduplicate identical active message and cap accumulation at 2 visible toasts.
     for (const child of Array.from(box.children)) {
       if (child.textContent === msg) child.remove();
     }

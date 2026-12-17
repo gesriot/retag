@@ -49,9 +49,9 @@ pub struct ApeV2Block {
     pub replaygain_items: Vec<ApeReplayGainItem>,
     pub other_items: Vec<ApeItemSummary>,
     /// True if item payload could not be cleanly parsed despite valid outer APEv2 header/footer bounds.
-    /// Unparseable APEv2 with valid bounds is shown whole and NEVER marked as "all useful data transferred".
+    /// Unparseable APEv2 with valid bounds is shown whole and never marked as "all useful data transferred".
     pub items_parse_error: Option<String>,
-    /// True if APEv2 has ONLY ReplayGain items + structural header/footer and zero parse errors.
+    /// True if APEv2 has only ReplayGain items + structural header/footer and zero parse errors.
     pub only_replaygain_and_structural: bool,
     pub is_reliably_empty: bool,
     pub raw_sha256: String,
@@ -61,7 +61,7 @@ pub struct ApeV2Block {
 pub enum ApeDetectResult {
     NotPresent,
     Valid(ApeV2Block),
-    /// Found `APETAGEX` signature at boundary, but size/version/header/footer consistency failed!
+    /// Found `APETAGEX` signature at boundary, but size/version/header/footer consistency failed.
     AmbiguousBoundary(String),
 }
 
@@ -303,7 +303,7 @@ fn parse_ape_items<R: Read + Seek>(
     item_count: u32,
     mut items_parse_error: Option<String>,
 ) -> Result<ApeV2Block, std::io::Error> {
-    // Compute SHA-256 of the whole block via streaming (don't hold multi-MB binary APE blocks in RAM!)
+    // Compute SHA-256 of the whole block via streaming (don't hold multi-MB binary APE blocks in RAM).
     let mut hasher = crate::encoding::Sha256Hasher::new();
     super::hash_range(reader, start_offset, total_len, &mut hasher)?;
     let raw_sha256 = hasher.finalize_hex();
@@ -373,7 +373,7 @@ fn parse_ape_items<R: Read + Seek>(
             let is_binary = val_type == 1;
             let is_external_locator = val_type == 2;
 
-            // Read value (or preview if huge binary item so RAM stays bounded!)
+            // Read value (or preview if huge binary item so RAM stays bounded).
             const PREVIEW_CAP: usize = 4096;
             let read_len = if is_binary { val_len.min(64) } else { val_len.min(PREVIEW_CAP) };
             let mut val_buf = vec![0u8; read_len];
@@ -401,7 +401,7 @@ fn parse_ape_items<R: Read + Seek>(
                         }
                     }
                 }
-                // Malformed or binary ReplayGain item -> treat as remainder, NOT safe transfer!
+                // Malformed or binary ReplayGain item -> treat as remainder, not safe transfer.
                 other_items.push(ApeItemSummary {
                     key: key_str,
                     is_binary,

@@ -163,7 +163,7 @@ type SnapshotJob = (u64, u64, PathBuf, u64, u64, Arc<AtomicBool>);
 
 /// Bounded shared background pool for SHA-256 snapshots:
 /// guarantees at most `available_parallelism().clamp(1, 4)` worker threads total even when
-/// 20 streaming 50-file import chunks arrive back-to-back!
+/// 20 streaming 50-file import chunks arrive back-to-back.
 #[derive(Clone)]
 pub struct SnapshotPool {
     queue: Arc<(Mutex<VecDeque<SnapshotJob>>, Condvar)>,
@@ -222,7 +222,7 @@ impl SnapshotPool {
             cvar.notify_all();
         }
 
-        // Spawn workers lazily up to `self.max_workers` total!
+        // Spawn workers lazily up to `self.max_workers` total.
         loop {
             let cur = self.active_workers.load(Ordering::Acquire);
             if cur >= self.max_workers {
@@ -244,7 +244,7 @@ impl SnapshotPool {
                             if let Some(j) = q.pop_front() {
                                 Some(j)
                             } else {
-                                // Wait briefly for adjacent 50-file streaming chunks, then retire thread cleanly!
+                                // Wait briefly for adjacent 50-file streaming chunks, then retire thread cleanly.
                                 let (mut q2, _) = cvar
                                     .wait_timeout(q, std::time::Duration::from_millis(250))
                                     .unwrap();
@@ -503,7 +503,7 @@ pub fn setup_macos_menu(proxy: EventLoopProxy<UserEvent>) -> MacMenus {
     let inspect_item = MenuItem::with_id(
         "meta.inspect",
         "Все данные файла…",
-        false, // Dynamically enabled ONLY when selection count == 1!
+        false, // Dynamically enabled only when selection count == 1.
         Some(Accelerator::new(Modifiers::META, Code::KeyI)),
     );
     let meta_sub = Submenu::with_items(
@@ -539,7 +539,7 @@ pub fn setup_macos_menu(proxy: EventLoopProxy<UserEvent>) -> MacMenus {
     }
 }
 
-/// Custom protocol handler (`retagimg://`) reading images on demand WITHOUT holding Workspace Mutex during disk I/O!
+/// Custom protocol handler (`retagimg://`) reading images on demand without holding Workspace Mutex during disk I/O.
 pub fn handle_retagimg_request(
     ws: &Arc<Mutex<Workspace>>,
     uri: &str,
@@ -582,7 +582,7 @@ pub fn handle_retagimg_request(
         return image_response(preview());
     }
 
-    // Copy only the lightweight metadata + BlobData handle under lock, then release Mutex before disk read!
+    // Copy only the lightweight metadata + BlobData handle under lock, then release Mutex before disk read.
     let target = {
         let guard = ws.lock().unwrap();
         if parts.len() >= 2 && parts[0] == "front" {
@@ -714,8 +714,7 @@ fn show_form_error(error: FormError, eval: &dyn Fn(String)) {
     }
 }
 
-/// Lightweight selection-only sync (~1 KiB instead of full 1,000-row payload) so clicking rows
-/// during active 1,000-file import, snapshots, or save stays well below 200 ms!
+/// Send just the selection so row clicks during background work avoid a full table update.
 pub fn push_selection_sync(
     state: &mut AppState,
     eval: &dyn Fn(String),
@@ -750,8 +749,7 @@ pub fn push_selection_sync(
     }
 }
 
-/// Lightweight single-row sync (~2 KiB instead of 1,000-row payload) so typing in an inspector
-/// field stays well below 200 ms even with 1,000 files loaded or active background work!
+/// Send just the edited row to keep inspector typing responsive during background work.
 pub fn push_single_row_sync(
     state: &mut AppState,
     file_id: u64,
@@ -791,9 +789,9 @@ pub fn push_single_row_sync(
     }
 }
 
-/// Start an off-mutex, cancellable background import of files and/or folders.
-/// Streams the first 50 rows early whenever `existing + candidates <= 1000`;
-/// when borderline (`> 1000`), stages all off-mutex first so the 1,000-file limit stays 100% atomic!
+/// Import files and folders in a cancellable background worker. Stream the first 50 rows
+/// when all candidates fit. Otherwise stage the batch outside the lock so an import over
+/// the 1,000-file limit can be rejected in full.
 pub fn start_background_import(
     paths: Vec<PathBuf>,
     include_subfolders: bool,
@@ -852,7 +850,7 @@ pub fn start_background_import(
             )
         };
 
-        // Pre-dedup candidate list using fast non-materializing lstat (zero tag scan yet!)
+        // Pre-dedup candidate list using fast non-materializing lstat (zero tag scan yet).
         let mut duplicates_skipped = 0usize;
         let mut deduped_pairs: Vec<(PathBuf, bool)> = Vec::with_capacity(expanded.len());
         let mut pre_seen_ids = seen_ids.clone();
@@ -895,7 +893,7 @@ pub fn start_background_import(
         }
 
         let total = deduped_pairs.len();
-        // Safe to stream early chunks of 50 ONLY when even all candidates cannot exceed 1,000!
+        // Safe to stream early chunks of 50 only when even all candidates cannot exceed 1,000.
         let can_stream_early = existing_count + total <= MAX_WORKSPACE_FILES;
         const CHUNK_SIZE: usize = 50;
 
@@ -956,7 +954,7 @@ pub fn start_background_import(
         let remaining_staged = if can_stream_early {
             chunk_buf
         } else if cancelled {
-            // If cancelled before atomic commit, do not partially add!
+            // If cancelled before atomic commit, do not partially add.
             Vec::new()
         } else {
             all_staged_atomic
@@ -976,7 +974,7 @@ pub fn start_background_import(
     });
 }
 
-/// Handle a native Finder drop (or programmatic `DropPaths`), checking for directories without materializing!
+/// Handle a native Finder drop (or programmatic `DropPaths`), checking for directories without materializing.
 pub fn handle_native_drop(
     paths: Vec<PathBuf>,
     position: Option<(i32, i32)>,
@@ -1008,7 +1006,7 @@ pub fn handle_native_drop(
         }
     }
 
-    // Check if any dropped item is a real local directory (never following symlinks or materializing dataless dirs!)
+    // Check if any dropped item is a real local directory (never following symlinks or materializing dataless dirs).
     let mut folder_count = 0usize;
     for p in &paths {
         if let Ok(st) = lstat_no_materialize(p) {
@@ -1019,7 +1017,7 @@ pub fn handle_native_drop(
     }
 
     if folder_count > 0 {
-        // Ask "Включать подпапки?" ONCE for the entire dropped group (OFF by default, NO second folder picker!)
+        // Ask "Включать подпапки?" once for the entire dropped group (off by default, no second folder picker).
         let total = paths.len();
         state.drop_request_seq += 1;
         let request_id = state.drop_request_seq;
@@ -1032,7 +1030,7 @@ pub fn handle_native_drop(
     }
 }
 
-/// Prepare missing snapshots for a full-clear plan BEFORE displaying the one-time P0 confirmation modal
+/// Prepare missing snapshots for a full-clear plan before displaying the one-time P0 confirmation modal
 /// so every P0 target's `snapshot_full_sha256` is verified and bound to the server token.
 fn prepare_full_clear_snapshots_then_confirm(
     orig_frozen: FrozenSavePlan,
@@ -1105,7 +1103,7 @@ fn prepare_full_clear_snapshots_then_confirm(
     });
 }
 
-/// Launch the unified background save thread for an already-verified `FrozenSavePlan`!
+/// Launch the unified background save thread for an already-verified `FrozenSavePlan`.
 fn launch_frozen_save(
     frozen: FrozenSavePlan,
     from_summary: bool,
@@ -1127,7 +1125,7 @@ fn launch_frozen_save(
         let mut report = SaveReport::default();
         let mut accounted: HashSet<u64> = HashSet::new();
 
-        // 1. Wait/compute snapshots ONLY for selected files that still need one (using generation-tagged apply!)
+        // 1. Wait/compute snapshots only for selected files that still need one (using generation-tagged apply).
         for &wid in &frozen.plan.waiting_for_snapshots {
             if cancel.load(Ordering::Relaxed) {
                 ws_arc.lock().unwrap().record_cancelled_unprocessed(
@@ -1189,9 +1187,8 @@ fn launch_frozen_save(
             }
         }
 
-        // 2. Revalidate frozen plan using the EXACT SAME Workspace rule as `execute_save_plan`!
-        //    Checks draft drift, generation drift, snapshot hash drift, AND exact full_clear_ids match
-        //    (catching BOTH grown AND shrunk confirmed P0 sets!) before the first byte is written!
+        // 2. Recheck draft versions, content generations and snapshot hashes before writing.
+        // The confirmed P0 group must match even if it has shrunk.
         let active_frozen = {
             let ws = ws_arc.lock().unwrap();
             match ws.revalidate_plan_after_snapshots(&frozen) {
@@ -1203,13 +1200,13 @@ fn launch_frozen_save(
             }
         };
 
-        // 3. Record unchanged / excluded / not-ready using the EXACT SAME Workspace method as core tests!
+        // 3. Account for unchanged, excluded and unready files.
         {
             let mut ws = ws_arc.lock().unwrap();
             accounted.extend(ws.record_non_write_outcomes(&active_frozen.plan, &mut report));
         }
 
-        // 4. Write ready files one by one using the unified prepare -> off-mutex serialize & execute -> commit pipeline!
+        // 4. Prepare, write and commit each ready file in turn.
         let total = active_frozen.plan.ready_to_write_ids.len();
         let mut last_prog_at = std::time::Instant::now()
             .checked_sub(std::time::Duration::from_millis(100))
@@ -1249,7 +1246,7 @@ fn launch_frozen_save(
 
             let outcome = match prep {
                 Ok(job) => {
-                    // PURE OFF-MUTEX SERIALIZATION + DISK WRITE + VERIFICATION + COORDINATED REPLACE + POST-VERIFY + RESCAN!
+                    // Release the workspace lock for serialization, disk I/O, verification and rescanning.
                     let exec = Workspace::execute_prepared_save_job(job);
                     ws_arc.lock().unwrap().commit_save_result(exec)
                 }
@@ -1283,7 +1280,7 @@ fn launch_frozen_save(
     });
 }
 
-/// Safe IPC JSON parser: logs ONLY command name + parse reason (NEVER tag payloads!) and notifies UI visibly!
+/// Report IPC parsing failures to the UI. Log only the command and error reason to keep tag data private.
 pub fn handle_ipc_raw(
     msg: &str,
     state: &mut AppState,
@@ -2001,10 +1998,9 @@ pub fn handle_ipc(
             if state.busy_saving || state.busy_importing || ids.is_empty() {
                 return;
             }
-            // Never allow bypassing an open Summary modal with a normal non-summary StartSave (e.g. Cmd+S)!
-            // Exception: explicit `after_action` ("closeApp" / "removeFiles") from the Unsaved Changes prompt
-            // operates on ALL unsaved files (which may include drafts outside the currently open Summary) and
-            // closes the prior Summary before running the full save plan (re-opening Summary if required)!
+            // Cmd+S must respect the open summary. Closing the app or removing files from
+            // the unsaved changes prompt can include drafts outside that summary, so rebuild
+            // the plan and reopen the summary if needed.
             if state.summary_open && !from_summary {
                 if after_action.is_some() {
                     state.summary_open = false;
@@ -2033,7 +2029,7 @@ pub fn handle_ipc(
                 .unwrap()
                 .freeze_save_plan(&effective_ids, &excluded);
 
-            // Summary rule checked across ALL selected files (even when M == 0!)
+            // Even files that are not ready to write can require a summary.
             if !from_summary && frozen.plan.requires_summary {
                 state.invalidate_full_clear();
                 state.summary_open = true;
@@ -2099,10 +2095,10 @@ pub fn handle_ipc(
                 return;
             }
 
-            // Server-enforced ONE-TIME full clear confirmation bound to an exact, fully-snapshotted `FrozenSavePlan`!
-            // NEVER trusts a bare `confirmed_full_clear` boolean from JS!
+            // Full clear requires a one-time token bound to the frozen plan and its snapshots.
+            // A `confirmed_full_clear` flag from JS alone is insufficient.
             if !frozen.plan.full_clear_ids.is_empty() {
-                // If any file in the group still lacks a verified snapshot, compute snapshots FIRST
+                // If any file in the group still lacks a verified snapshot, compute snapshots first
                 // so the one-time token binds every P0 file's exact snapshot hash.
                 if !frozen.plan.waiting_for_snapshots.is_empty() {
                     prepare_full_clear_snapshots_then_confirm(
@@ -2180,7 +2176,7 @@ pub fn handle_ipc(
         }
 
         UiCommand::CancelOperation => {
-            // Cancel ONLY the active foreground operation (NEVER cancel unrelated background snapshots during save!)
+            // Cancel the foreground operation and let unrelated background snapshots finish.
             if state.busy_saving {
                 state.save_cancel.store(true, Ordering::Relaxed);
                 eval("app.toast('Остановка сохранения…', 'info')".into());
@@ -2212,7 +2208,7 @@ pub fn handle_ipc(
             }
             state.invalidate_full_clear();
             // Tag each file with (reload_req_seq, content_generation, draft_version) so late Ok/Err
-            // responses can NEVER clobber a newer reload, save, or draft edit.
+            // responses can never clobber a newer reload, save, or draft edit.
             let jobs: Vec<(u64, u64, u64, u64, PathBuf)> = {
                 let ws = state.ws.lock().unwrap();
                 let mut out = Vec::new();
@@ -2253,7 +2249,7 @@ pub fn handle_ipc(
         }
 
         UiCommand::InspectDisk { id } => {
-            // Strictly enforce single selection IN RUST too!
+            // Enforce single selection in Rust as well as in the UI.
             if state.selected_ids.len() != 1 || state.selected_ids[0] != id {
                 eval("app.toast('«Все данные файла…» доступно только для одного выбранного MP3', 'warn')".into());
                 return;
@@ -2610,7 +2606,7 @@ pub fn handle_user_event(
                 }
                 return false;
             }
-            // Revalidate after snapshot preparation; bind one-time token ONLY to fully-snapshotted plan!
+            // Revalidate after snapshot preparation; bind one-time token only to fully-snapshotted plan.
             let revalidated = state
                 .ws
                 .lock()
@@ -2676,7 +2672,7 @@ pub fn handle_user_event(
                 menus,
             );
 
-            // Refresh open disk inspector if one of the saved files is currently inspected!
+            // Refresh open disk inspector if one of the saved files is currently inspected.
             if !report.saved.is_empty() {
                 let saved_ids: Vec<u64> = report.saved.iter().map(|(id, _)| *id).collect();
                 if let Ok(sj) = serde_json::to_string(&saved_ids) {
@@ -2711,7 +2707,7 @@ pub fn handle_user_event(
             {
                 let mut ws = state.ws.lock().unwrap();
                 for (id, rseq, exp_gen, exp_draft, res) in results {
-                    // Reject stale / out-of-order reload responses (BOTH Ok and Err!)
+                    // Reject stale / out-of-order reload responses (both Ok and Err).
                     if state.latest_reload_req.get(&id).copied() != Some(rseq) {
                         continue;
                     }
@@ -2805,7 +2801,7 @@ pub fn handle_user_event(
                 .unwrap()
                 .entry(file_id)
                 .map(|e| e.content_generation);
-            // Drop stale responses if inspector closed, selection changed, or file generation advanced!
+            // Drop stale responses if inspector closed, selection changed, or file generation advanced.
             if req_id != state.latest_inspect_req
                 || state.active_inspect_file_id != Some(file_id)
                 || state.selected_ids.len() != 1
@@ -2896,7 +2892,7 @@ pub fn run_gui() -> wry::Result<()> {
     let webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_html(ui_html())
         .with_navigation_handler(|uri| {
-            // Never allow WebView to navigate away to dropped file:// URLs!
+            // Never allow WebView to navigate away to dropped file:// URLs.
             !uri.starts_with("file://")
         })
         .with_asynchronous_custom_protocol("retagimg".into(), move |_id, request, responder| {
@@ -2915,7 +2911,7 @@ pub fn run_gui() -> wry::Result<()> {
         .with_drag_drop_handler(move |ev| match ev {
             DragDropEvent::Enter { paths, position } => {
                 if paths.is_empty() {
-                    // Normal text drag inside inputs – let WebView handle it untouched!
+                    // Normal text drag inside inputs – let WebView handle it untouched.
                     dragging_files.store(false, Ordering::Relaxed);
                     return false;
                 }
@@ -2962,7 +2958,7 @@ pub fn run_gui() -> wry::Result<()> {
                     paths,
                     position: Some(position),
                 });
-                // Return true so WKWebView NEVER navigates to dropped file or double-handles drop!
+                // Return true so WKWebView never navigates to dropped file or double-handles drop.
                 true
             }
             _ => false,
@@ -3003,7 +2999,7 @@ pub fn run_gui() -> wry::Result<()> {
                     eval("app.toast('Дождитесь окончания сохранения или нажмите «Остановить»', 'warn')".into());
                     return;
                 }
-                // Flush pending UI edits FIRST before checking unsaved_ids_in!
+                // Flush pending UI edits before checking unsaved_ids_in.
                 state.pending_close_check = true;
                 eval("app.flushBeforeClose()".into());
             }

@@ -37,13 +37,13 @@ fn t9_id3v1_cp1251_blocks_until_confirmed_then_writes_utf8() {
     assert!(e.needs_summary());
     assert!(!e.analysis.as_ref().unwrap().pending_encodings.is_empty());
 
-    // Cannot save before confirming encoding!
+    // Cannot save before confirming encoding.
     let plan_before = ws.build_save_plan(&[id], &HashSet::new());
     assert!(plan_before.requires_summary);
     assert_eq!(plan_before.ready_to_write_ids.len(), 0);
     assert_eq!(plan_before.not_ready_ids.len(), 1);
 
-    // Group confirm suggested encodings -> heuristic suggests Windows-1251!
+    // Group confirm suggested encodings -> heuristic suggests Windows-1251.
     let confirmed = ws.confirm_suggested_encodings(&[id]);
     assert!(confirmed >= 3);
     let e = ws.entry(id).unwrap();
@@ -108,7 +108,7 @@ fn t9_id3v1_supplements_missing_v2_and_does_not_block_when_v2_present() {
         0,
     );
     data.extend_from_slice(&sample_mp3_audio());
-    // ID3v1 has CP1251 garbage for Title (should NOT block or request encoding!) + ASCII Artist (supplements!)
+    // ID3v1 has CP1251 garbage for Title (should not block or request encoding) + ASCII Artist (supplements).
     data.extend_from_slice(&make_id3v1(
         &cp1251_bytes("Обрезанное название в CP1251"),
         b"Supplemented Artist",
@@ -122,14 +122,14 @@ fn t9_id3v1_supplements_missing_v2_and_does_not_block_when_v2_present() {
 
     let (_, ws, id) = write_and_add_one(&dir, "mix.mp3", &data);
     let e = ws.entry(id).unwrap();
-    assert_eq!(e.readiness(), ReadinessKind::Ready); // No encoding prompt for unselected ID3v1 title!
+    assert_eq!(e.readiness(), ReadinessKind::Ready); // No encoding prompt for unselected ID3v1 title.
     let an = e.analysis.as_ref().unwrap();
     assert_eq!(an.title.as_deref(), Some("Кириллица Юникод"));
     assert!(!an.title_from_id3v1);
     assert_eq!(an.artists, vec!["Supplemented Artist"]);
     assert!(an.artists_from_id3v1);
     assert!(an.pending_encodings.is_empty());
-    // Unselected ID3v1 title is still accessible as non-blocking conflict!
+    // Unselected ID3v1 title is still accessible as non-blocking conflict.
     let conf = an.conflicts.iter().find(|c| c.frame_id == "TIT2").unwrap();
     assert!(!conf.blocking);
     assert_eq!(conf.candidates.len(), 2);
@@ -162,7 +162,7 @@ fn t9_manual_edit_and_clear_priority_over_old_tags_and_encoding_changes() {
     let (p, mut ws, id) = write_and_add_one(&dir, "prio.mp3", &data);
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
-    // Manually set Title & manually clear Album -> resolves Title's encoding issue and Album never returns!
+    // Manually set Title & manually clear Album -> resolves Title's encoding issue and Album never returns.
     ws.type_field(id, FormField::Title, "Новое название");
     ws.type_field(id, FormField::Album, "");
     let e = ws.entry(id).unwrap();
@@ -198,12 +198,12 @@ fn t9_dates_tyer_tdat_time_leap_year_and_keep_year_only() {
     assert_eq!(an.year_display.as_deref(), Some("2020"));
     assert_eq!(an.full_date_display.as_deref(), Some("2020-02-29T13:45"));
 
-    // Change year to 2021 -> impossible calendar date (2021-02-29) -> InputError with can_keep_year_only!
+    // Change year to 2021 -> impossible calendar date (2021-02-29) -> InputError with can_keep_year_only.
     ws.type_field(id, FormField::Year, "2021");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::InputError);
     assert!(ws.entry(id).unwrap().analysis.as_ref().unwrap().input_errors[0].can_keep_year_only);
 
-    // Explicit "Оставить только год" -> valid "2021"!
+    // Explicit "Оставить только год" -> valid "2021".
     ws.keep_year_only(id);
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     assert_eq!(
@@ -243,12 +243,12 @@ fn t9_slash_artists_and_composers_literal_by_default_explicit_split() {
     data.extend_from_slice(&sample_mp3_audio());
 
     let (_, mut ws, id) = write_and_add_one(&dir, "slash.mp3", &data);
-    // Does NOT block saving!
+    // Does not block saving.
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     assert_eq!(ws.entry(id).unwrap().analysis.as_ref().unwrap().artists, vec!["AC/DC"]);
     assert!(ws.entry(id).unwrap().analysis.as_ref().unwrap().artists_slash_hint);
 
-    // Explicitly split ONLY composer (TCOM), leaving AC/DC untouched!
+    // Explicitly split only composer (TCOM), leaving AC/DC untouched.
     ws.apply_slash_split(id, "TCOM").unwrap();
     save_and_verify_ok(&mut ws, id);
 
@@ -279,13 +279,13 @@ fn t9_two_uslt_langs_and_ordinary_vs_itunnorm_comm() {
     let an = ws.entry(id).unwrap().analysis.as_ref().unwrap();
     assert!(an.is_already_compliant_unchanged);
 
-    // Ordinary COMM & both USLTs are editable; iTunNORM is NOT editable!
+    // Ordinary COMM & both USLTs are editable; iTunNORM is not editable.
     let c_ord = an.extras.iter().find(|x| x.logical_key == "COMM:eng:").unwrap();
     let c_itun = an.extras.iter().find(|x| x.logical_key == "COMM:eng:iTunNORM").unwrap();
     assert_eq!(c_ord.editable_kind, Some(ExtraEditableKind::OrdinaryComment));
     assert_eq!(c_itun.editable_kind, None);
 
-    // Edit English USLT only -> Russian USLT & iTunNORM remain untouched!
+    // Edit English USLT only -> Russian USLT & iTunNORM remain untouched.
     ws.edit_extra_item(
         id,
         "USLT:eng:",
@@ -329,21 +329,21 @@ fn t9_pictures_back_only_booklet_replace_front_and_constraints() {
 
     let (_, mut ws, id) = write_and_add_one(&dir, "pics.mp3", &data);
     let an = ws.entry(id).unwrap().analysis.as_ref().unwrap();
-    // Main front cover is empty even though back & booklet exist!
+    // Main front cover is empty even though back & booklet exist.
     assert!(an.front_cover.is_none());
     assert_eq!(an.extras.iter().filter(|x| x.category == ExtraCategory::Pictures).count(), 2);
 
-    // Add a new front cover -> since "Front cover" is taken by leaflet, gets "Front cover (2)"!
+    // Add a new front cover -> since "Front cover" is taken by leaflet, gets "Front cover (2)".
     let new_pic = make_new_picture(jpg.clone(), Some("cover.jpg".into())).unwrap();
     ws.set_front_cover(&[id], new_pic);
     save_and_verify_ok(&mut ws, id);
 
     let an2 = ws.entry(id).unwrap().analysis.as_ref().unwrap();
     assert_eq!(an2.front_cover.as_ref().unwrap().description, "Front cover (2)");
-    // Leaflet description NOT rewritten, both back and leaflet preserved!
+    // Leaflet description not rewritten, both back and leaflet preserved.
     assert_eq!(an2.extras.iter().filter(|x| x.category == ExtraCategory::Pictures).count(), 2);
 
-    // Two distinct type 1 icons or duplicate descriptions -> blocks!
+    // Two distinct type 1 icons or duplicate descriptions -> blocks.
     let mut bad_pics = make_v24_tag(
         &[
             make_v24_frame("APIC", [0, 0], &apic_payload_utf8("image/png", 1, "Icon A", &png)),
@@ -363,9 +363,8 @@ fn t9_pictures_back_only_booklet_replace_front_and_constraints() {
 fn t9_v24_unsync_single_pass_ff_00_00_and_dli_and_opaque_v23_passthrough() {
     let dir = TempTestDir::new("unsync-dli");
 
-    // 1. v2.4 with BOTH tag-level unsync (0x80) AND frame-level unsync (0x02) + DLI (0x01)
-    // Logical opaque payload contains `FF 00` -> unsynced once is `FF 00 00`!
-    // Must restore EXACTLY ONCE to `FF 00` (NO double un-unsync to `FF`)!
+    // 1. With both tag-level (0x80) and frame-level (0x02) unsync flags set, decode
+    // `FF 00 00` once to `FF 00`. The DLI (0x01) counts both logical bytes.
     let logical_xabc = vec![0x01, 0x02, 0xFF, 0x00, 0xAB, 0xCD];
     let unsynced_xabc = apply_unsync(&logical_xabc);
     assert_eq!(unsynced_xabc, vec![0x01, 0x02, 0xFF, 0x00, 0x00, 0xAB, 0xCD]);
@@ -380,10 +379,10 @@ fn t9_v24_unsync_single_pass_ff_00_00_and_dli_and_opaque_v23_passthrough() {
     let mut data = make_v24_tag(
         &[
             make_v24_frame("XABC", [0x00, 0x03], &xabc_payload), // frame unsync + DLI
-            make_v24_frame("GEOB", [0x00, 0x01], &geob_payload), // DLI only (Wait: tag unsync is set so GEOB has no FF 00!)
+            make_v24_frame("GEOB", [0x00, 0x01], &geob_payload), // DLI only. GEOB has no `FF 00` sequence.
         ],
-        true,  // tag-level unsync!
-        true,  // extended header!
+        true,  // tag-level unsync.
+        true,  // extended header.
         false, // no footer
         0,
     );
@@ -391,7 +390,7 @@ fn t9_v24_unsync_single_pass_ff_00_00_and_dli_and_opaque_v23_passthrough() {
 
     let (p, mut ws, id) = write_and_add_one(&dir, "v24_unsync_dli.mp3", &data);
     let e = ws.entry(id).unwrap();
-    // Per T1 & T9: valid v2.4 unsync + DLI + ext header does NOT require summary and is Ready!
+    // Per T1 & T9: valid v2.4 unsync + DLI + ext header does not require summary and is Ready.
     assert_eq!(e.readiness(), ReadinessKind::Ready);
     assert!(!e.needs_summary());
     assert!(e.analysis.as_ref().unwrap().needs_conversion);
@@ -410,7 +409,7 @@ fn t9_v24_unsync_single_pass_ff_00_00_and_dli_and_opaque_v23_passthrough() {
         other => panic!("unexpected {other:?}"),
     }
 
-    // 2. Bad DLI in v2.4 -> NeedsDecision (cannot claim restored!)
+    // 2. Bad DLI in v2.4 -> NeedsDecision (cannot claim restored).
     let mut bad_dli_payload = encode_synchsafe(999).to_vec();
     bad_dli_payload.extend_from_slice(b"short");
     let mut bad_data = make_v24_tag(
@@ -433,7 +432,7 @@ fn t9_v24_unsync_single_pass_ff_00_00_and_dli_and_opaque_v23_passthrough() {
             make_v23_frame("TCMP", [0x00, 0x00], &text_payload_latin1(b"1")),
             make_v23_frame("GRP1", [0x00, 0x00], &text_payload_latin1(b"MyGroup")),
             make_v23_frame("TXXX", [0x00, 0x00], &txxx_payload_utf8("Custom", "Val")),
-            make_v23_frame("TSIZ", [0x00, 0x00], &text_payload_latin1(b"12345")), // auto-excluded!
+            make_v23_frame("TSIZ", [0x00, 0x00], &text_payload_latin1(b"12345")), // auto-excluded.
         ],
         true, // v2.3 tag-level unsync
         true, // v2.3 ext header
@@ -470,15 +469,15 @@ fn t9_seek_aspi_sign_untouched_in_unchanged_p4_but_blocked_on_rebuild_and_mcdi_t
     data.extend_from_slice(&sample_mp3_audio());
 
     let (_, mut ws, id) = write_and_add_one(&dir, "aspi_mcdi.mp3", &data);
-    // T1: Unchanged P4 with ASPI -> Ready, Unchanged, NO rewrite, NO prompt!
+    // T1: Unchanged P4 with ASPI -> Ready, Unchanged, no rewrite, no prompt.
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
     assert!(ws.entry(id).unwrap().analysis.as_ref().unwrap().is_already_compliant_unchanged);
 
-    // Edit title -> rebuild triggered -> ASPI now requires explicit decision!
+    // Edit title -> rebuild triggered -> ASPI now requires explicit decision.
     ws.type_field(id, FormField::Title, "Edited");
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::NeedsDecision);
 
-    // Clear TRCK while MCDI is included -> MCDI dependency violation!
+    // Clear TRCK while MCDI is included -> MCDI dependency violation.
     ws.type_field(id, FormField::Track, "");
     let decs = &ws.entry(id).unwrap().analysis.as_ref().unwrap().decisions;
     assert!(decs.iter().any(|d| d.id == "dep:mcdi_trck"));
@@ -490,7 +489,7 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
     let audio = sample_mp3_audio();
     let audio_sha = sha256_hex(&audio);
 
-    // 1. APEv2 with ONLY 4 ReplayGain keys -> auto-removed after transfer, Ready without remainder prompt!
+    // 1. APEv2 with only 4 ReplayGain keys -> auto-removed after transfer, Ready without remainder prompt.
     let mut d1 = audio.clone();
     d1.extend_from_slice(&build_apev2_tag(
         &[
@@ -514,7 +513,7 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
         4
     );
 
-    // 2. APEv2 with ReplayGain + extra field -> ReplayGain checked, remainder requires explicit deletion!
+    // 2. APEv2 with ReplayGain + extra field -> ReplayGain checked, remainder requires explicit deletion.
     let mut d2 = audio.clone();
     d2.extend_from_slice(&build_apev2_tag(
         &[
@@ -525,7 +524,7 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
     ));
     let (p2, mut ws2, id2) = write_and_add_one(&dir, "ape_rem.mp3", &d2);
     assert_eq!(ws2.entry(id2).unwrap().readiness(), ReadinessKind::NeedsDecision);
-    // Explicitly remove APEv2 remainder -> MUST NOT uncheck ReplayGain!
+    // Explicitly remove APEv2 remainder -> must not uncheck ReplayGain.
     ws2.set_explicit_exclusion_by_prefix(&[id2], "ape_rem:", true);
     assert_eq!(ws2.entry(id2).unwrap().readiness(), ReadinessKind::Ready);
     save_and_verify_ok(&mut ws2, id2);
@@ -535,8 +534,8 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
 
     // 3. Lyrics3v2 + trailing ID3v2.4 footer + ID3v1
     let mut d3 = Vec::new();
-    // Add unusual prefix bytes + zeros + audio + incomplete trailing MPEG frame!
-    let mut preserved = vec![0x00, 0x00, b'I', b'D', b'3', 0xFF, 0x00]; // fake ID3 inside preserved!
+    // Add unusual prefix bytes + zeros + audio + incomplete trailing MPEG frame.
+    let mut preserved = vec![0x00, 0x00, b'I', b'D', b'3', 0xFF, 0x00]; // fake ID3 inside preserved.
     preserved.extend_from_slice(&audio);
     preserved.extend_from_slice(&[0xFF, 0xFB, 0x90, 0x00, 0xAA, 0xBB]); // incomplete last MPEG frame
     let pres_sha = sha256_hex(&preserved);
@@ -546,7 +545,7 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
         &[make_v24_frame("TIT2", [0, 0], &text_payload_utf8("Trailing Title"))],
         false,
         false,
-        true, // trailing footer 3DI!
+        true, // trailing footer 3DI.
         0,
     ));
     d3.extend_from_slice(&make_id3v1(b"V1 Old", b"V1 Artist", b"", b"", b"", None, 147, 0));
@@ -577,7 +576,7 @@ fn t9_apev2_replaygain_and_remainder_and_lyrics3_and_trailing_v24() {
 fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
     let dir = TempTestDir::new("p0-nfd-genre");
 
-    // 1. TAG + 125 zero bytes -> reliably empty, P0 without full-clear prompt or Blues!
+    // 1. TAG + 125 zero bytes -> reliably empty, P0 without full-clear prompt or Blues.
     let mut d_zero = sample_mp3_audio();
     let mut z = vec![0u8; 128];
     z[0..3].copy_from_slice(b"TAG");
@@ -585,19 +584,19 @@ fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
     let (p_z, mut ws_z, id_z) = write_and_add_one(&dir, "tag_125_zeros.mp3", &d_zero);
     let plan_z = ws_z.build_save_plan(&[id_z], &HashSet::new());
     assert!(!plan_z.requires_summary);
-    assert!(plan_z.full_clear_ids.is_empty()); // NO full-clear confirmation for reliably empty block!
+    assert!(plan_z.full_clear_ids.is_empty()); // No full-clear confirmation for reliably empty block.
     assert_eq!(plan_z.ready_to_write_ids.len(), 1);
     save_and_verify_ok(&mut ws_z, id_z);
     assert_eq!(read_file_bytes(&p_z), sample_mp3_audio());
 
-    // 2. Spaces-only ID3v1 with genre 0 -> NOT empty, produces Blues!
+    // 2. Spaces-only ID3v1 with genre 0 -> not empty, produces Blues.
     let mut d_sp = sample_mp3_audio();
     d_sp.extend_from_slice(&make_id3v1(b"", b"", b"", b"", b"", None, 0, 0x20));
     let (_, ws_sp, id_sp) = write_and_add_one(&dir, "spaces_blues.mp3", &d_sp);
     let an_sp = ws_sp.entry(id_sp).unwrap().analysis.as_ref().unwrap();
     assert_eq!(an_sp.extras.iter().find(|x| x.logical_key == "TCON").unwrap().result_value, "Blues");
 
-    // 3. Genre 200 -> TCON writes ONLY "200", UI unknown_code flag set!
+    // 3. Genre 200 -> TCON writes only "200", UI unknown_code flag set.
     let mut d_200 = sample_mp3_audio();
     d_200.extend_from_slice(&make_id3v1(b"Song", b"", b"", b"", b"", None, 200, 0x00));
     let (p_200, mut ws_200, id_200) = write_and_add_one(&dir, "genre200.mp3", &d_200);
@@ -612,7 +611,7 @@ fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
         other => panic!("unexpected {other:?}"),
     }
 
-    // 4. Meaningful tag explicitly cleared -> P0 WITH full_clear_ids = [id]!
+    // 4. Meaningful tag explicitly cleared -> P0 with full_clear_ids = [id].
     let mut d_clr = make_v24_tag(&[make_v24_frame("TIT2", [0, 0], &text_payload_utf8("ClearMe"))], false, false, false, 0);
     d_clr.extend_from_slice(&sample_mp3_audio());
     let (p_clr, mut ws_clr, id_clr) = write_and_add_one(&dir, "clear_all.mp3", &d_clr);
@@ -622,7 +621,7 @@ fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
     save_and_verify_ok(&mut ws_clr, id_clr);
     assert_eq!(read_file_bytes(&p_clr), sample_mp3_audio());
 
-    // 5. Valid NFD UTF-8 in P4 -> does NOT trigger conversion or rewrite!
+    // 5. Valid NFD UTF-8 in P4 -> does not trigger conversion or rewrite.
     let mut d_nfd = make_v24_tag(
         &[make_v24_frame("TIT2", [0, 0], &text_payload_utf8("Cafe\u{0301}"))],
         false,
@@ -636,7 +635,7 @@ fn t9_p0_empty_block_cleanup_vs_meaningful_full_clear_and_genre_200_and_nfd() {
     assert_eq!(plan_nfd.unchanged_ids, vec![id_nfd]);
     assert!(plan_nfd.ready_to_write_ids.is_empty());
 
-    // 6. French Latin-1 in v2.4 encoding=0 -> can explicitly confirm Latin-1!
+    // 6. French Latin-1 in v2.4 encoding=0 -> can explicitly confirm Latin-1.
     let french_bytes: Vec<u8> = "Été à Paris".chars().map(|c| c as u8).collect();
     let mut d_fr = make_v24_tag(
         &[make_v24_frame("TIT2", [0, 0], &text_payload_latin1(&french_bytes))],
@@ -684,7 +683,7 @@ fn t9_v22_pic_and_ipls_and_rvad_and_corrupted_boundary() {
     }
     assert!(sc1.id3v2_blocks[0].frames.iter().any(|f| f.original_id == "TIPL"));
 
-    // RVAD in v2.3 -> NOT renamed to RVA2, requires explicit exclusion!
+    // RVAD in v2.3 -> not renamed to RVA2, requires explicit exclusion.
     let mut d_rvad = make_v23_tag(&[make_v23_frame("RVAD", [0, 0], &[0, 16, 0, 1, 0, 1])], false, false, 0);
     d_rvad.extend_from_slice(&sample_mp3_audio());
     let (_, mut ws_r, id_r) = write_and_add_one(&dir, "rvad.mp3", &d_rvad);
@@ -692,7 +691,7 @@ fn t9_v22_pic_and_ipls_and_rvad_and_corrupted_boundary() {
     ws_r.set_explicit_exclusion_by_prefix(&[id_r], "unsup:", true);
     assert_eq!(ws_r.entry(id_r).unwrap().readiness(), ReadinessKind::Ready);
 
-    // Ambiguous/corrupted tag boundary at offset 0 (ID3 header claiming huge size past EOF) -> Unsupported!
+    // Ambiguous/corrupted tag boundary at offset 0 (ID3 header claiming huge size past EOF) -> Unsupported.
     let mut d_bad = b"ID3\x04\x00\x00\x0F\x7F\x7F\x7F".to_vec();
     d_bad.extend_from_slice(&sample_mp3_audio());
     let (_, ws_b, id_b) = write_and_add_one(&dir, "bad_bound.mp3", &d_bad);

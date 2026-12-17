@@ -104,7 +104,7 @@ impl TrackDiscNumber {
     /// Check if two valid TrackDiscNumbers are numerically compatible:
     /// - `03` and `3` => identical numeric value
     /// - `3` and `3/12` => compatible, `3/12` is more specific
-    /// - `3/12` and `3/13` => incompatible!
+    /// - `3/12` and `3/13` => incompatible.
     /// Returns `Some(prefer_b)` if compatible (`prefer_b == true` means `b` is strictly more specific),
     /// or `None` if conflicting.
     pub fn compare_compatible(a: &Self, b: &Self) -> Option<bool> {
@@ -116,7 +116,7 @@ impl TrackDiscNumber {
         }
         match (a.total, b.total) {
             (Some(ma), Some(mb)) if ma == mb => Some(false),
-            (Some(_), Some(_)) => None, // 3/12 vs 3/13 => conflict!
+            (Some(_), Some(_)) => None, // 3/12 vs 3/13 => conflict.
             (None, Some(_)) => Some(true), // b refines a (3 -> 3/12)
             (Some(_), None) => Some(false), // a already has total
             (None, None) => Some(false),
@@ -145,8 +145,8 @@ impl TrackDiscNumber {
             // A new denominator is written plainly, without leading zeros.
             format!("{n_formatted}/{new_m}")
         } else if let Some(old_m) = existing.and_then(|e| e.total) {
-            // Keep existing denominator (and its old width if keep_leading_zeros is ON;
-            // min_digits does NOT apply to denominator!)
+            // Keep the denominator and, if `keep_leading_zeros` is set, its original width.
+            // `min_digits` applies only to the numerator.
             let old_m_w = if keep_leading_zeros {
                 existing.and_then(|e| e.total_width).unwrap_or(0)
             } else {
@@ -290,7 +290,7 @@ impl DateValue {
     /// Parse ISO-8601 ID3v2.4 timestamp (e.g. `2020`, `2020-02`, `2020-02-29`, `2020-02-29T13:45`, `2020-02-29T13:45:10`).
     pub fn parse_iso(input: &str) -> Result<Self, String> {
         let s = input.trim();
-        // Guard non-ASCII BEFORE any byte slicing to prevent UTF-8 boundary panics (e.g. "202я")!
+        // Guard non-ASCII before any byte slicing to prevent UTF-8 boundary panics (e.g. "202я").
         if !s.is_ascii() || s.len() < 4 || !is_all_ascii_digits(&s[0..4]) {
             return Err(format!("Некорректная дата: «{s}»"));
         }
@@ -727,11 +727,11 @@ pub struct ManualEdits {
     #[serde(default)]
     pub list_edits: HashMap<String, crate::list_edit::ListEdit>,
     pub album: FieldEdit<String>,
-    /// Year string entered in the main Year input (replaces ONLY year component on full dates).
+    /// Year string entered in the main Year input (replaces only year component on full dates).
     pub year: FieldEdit<String>,
     /// Explicit "Оставить только год" resolution when new year makes month/day impossible.
     pub year_keep_only: bool,
-    /// Track number string (`"3"`, `"03/12"`, etc.) from manual edit OR autonumbering.
+    /// Track number string (`"3"`, `"03/12"`, etc.) from manual edit or autonumbering.
     pub track: FieldEdit<String>,
     /// Numerator calculated on applying a numbering plan, awaiting a denominator.
     #[serde(default)]
@@ -1142,9 +1142,9 @@ pub struct AnalyzedFile {
     pub has_legacy_or_alt_non_empty_blocks: bool,
     pub has_source_meaningful_metadata: bool,
     pub output_is_p0: bool,
-    /// True if output turns meaningful source metadata into P0 (triggers group full-clear confirmation!)
+    /// True if output turns meaningful source metadata into P0 (triggers group full-clear confirmation).
     pub is_full_clear_of_meaningful_data: bool,
-    /// True if file is already P0/P4 matching desired output (no rewrite needed!)
+    /// True if file is already P0/P4 matching desired output (no rewrite needed).
     pub is_already_compliant_unchanged: bool,
     pub needs_conversion: bool,
     pub has_user_edits: bool,
@@ -1244,10 +1244,10 @@ pub struct FileEntry {
     pub indexed_mtime_sec: i64,
     pub indexed_mtime_nsec: i64,
     /// Monotonically incremented whenever the file's underlying disk content is indexed, reloaded, or saved.
-    /// Used to reject stale background snapshot/reload/save results!
+    /// Used to reject stale background snapshot/reload/save results.
     pub content_generation: u64,
     /// Monotonically incremented on every manual edit or user decision change.
-    /// Used by the unified save pipeline to prevent overwriting or dropping a newer draft!
+    /// Used by the unified save pipeline to prevent overwriting or dropping a newer draft.
     pub draft_version: u64,
     /// Logical keys of extra items originally present in the indexed file (pre-merge raw keys).
     pub original_extra_keys: HashSet<String>,
@@ -1256,7 +1256,7 @@ pub struct FileEntry {
     /// Monotonic sequence number of the latest content load/reload/save commit on this entry.
     pub last_content_seq: u64,
     /// For each manually edited extra logical key, whether that key originally existed on disk when edited.
-    /// Persists across repeated reloads until explicitly resolved by the user!
+    /// Persists across repeated reloads until explicitly resolved by the user.
     pub edited_extra_existed_in_source: HashMap<String, bool>,
     pub loading_index: bool,
     pub loading_snapshot: bool,
@@ -1369,16 +1369,9 @@ impl FileEntry {
         if !self.reload_mismatches.is_empty() {
             return true;
         }
-        if let Some(ref a) = self.analysis {
-            if a.has_ambiguous_boundary || !a.unsupported_reasons.is_empty() {
-                // An unsupported structure alone does not open the summary: only non-empty
-                // legacy or alternative blocks to transfer or an open decision do.
-                return a.has_legacy_or_alt_non_empty_blocks || !a.decisions.is_empty();
-            }
-            a.has_legacy_or_alt_non_empty_blocks || !a.decisions.is_empty()
-        } else {
-            false
-        }
+        self.analysis.as_ref().is_some_and(|analysis| {
+            analysis.has_legacy_or_alt_non_empty_blocks || !analysis.decisions.is_empty()
+        })
     }
 
     pub fn status_badge(&self) -> StatusBadge {
@@ -1591,15 +1584,15 @@ mod tests {
         let a1 = TrackDiscNumber::format_autonumber(3, Some(&t), None, false, 1);
         assert_eq!(a1.raw, "3/12");
 
-        // Keep leading zeros = false, min = 2 -> 003/012 becomes 03/12 (min does NOT pad denominator!)
+        // Keep leading zeros = false, min = 2 -> 003/012 becomes 03/12 (min does not pad denominator).
         let a2 = TrackDiscNumber::format_autonumber(3, Some(&t), None, false, 2);
         assert_eq!(a2.raw, "03/12");
 
-        // Keep leading zeros = true, min = 1 -> preserves old widths 003/012!
+        // Keep leading zeros = true, min = 1 -> preserves old widths 003/012.
         let a3 = TrackDiscNumber::format_autonumber(3, Some(&t), None, true, 1);
         assert_eq!(a3.raw, "003/012");
 
-        // No existing track, min = 2 -> 01, 02, ..., 100 (never truncated!)
+        // No existing track, min = 2 -> 01, 02, ..., 100 (never truncated).
         assert_eq!(
             TrackDiscNumber::format_autonumber(1, None, None, true, 2).raw,
             "01"
@@ -1609,7 +1602,7 @@ mod tests {
             "100"
         );
 
-        // Autonumbering giving 13/12 -> invalid!
+        // Autonumbering giving 13/12 -> invalid.
         let over = TrackDiscNumber::format_autonumber(13, Some(&t), None, false, 1);
         assert_eq!(over.raw, "13/12");
         assert!(!over.is_valid());
@@ -1622,9 +1615,9 @@ mod tests {
             .unwrap();
         assert_eq!(d.raw, "2020-02-29T13:45");
 
-        // 2024 is leap -> valid!
+        // 2024 is leap -> valid.
         assert_eq!(d.with_replaced_year("2024", false).unwrap().raw, "2024-02-29T13:45");
-        // 2021 is not leap -> error unless keep_year_only!
+        // 2021 is not leap -> error unless keep_year_only.
         assert!(d.with_replaced_year("2021", false).is_err());
         assert_eq!(d.with_replaced_year("2021", true).unwrap().raw, "2021");
 

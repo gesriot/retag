@@ -70,7 +70,7 @@ pub enum OutputFrame {
         status_flags: FrameStatusFlags,
     },
     /// Opaque frame copied verbatim (exact v2.4 header + payload when `exact_v24_header` is Some,
-    /// OR rebuilt v2.4 header with synchsafe size + zero format flags + preserved status flags
+    /// or rebuilt v2.4 header with synchsafe size + zero format flags + preserved status flags
     /// + unchanged logical payload when `exact_v24_header` is None).
     Opaque {
         id: String,
@@ -166,7 +166,7 @@ impl SourceAccountingExpectations {
 
 #[derive(Debug, Clone)]
 pub struct SerializedTag {
-    /// Complete ID3v2.4.0 bytes (empty Vec for P0!).
+    /// Complete ID3v2.4.0 bytes (empty Vec for P0).
     pub bytes: Vec<u8>,
     /// Expectations for opaque frames to verify after writing to disk.
     pub opaque_checks: Vec<OpaqueVerificationExpectation>,
@@ -204,7 +204,7 @@ fn make_v24_frame_header(id: &str, payload_len: usize, status: FrameStatusFlags)
         sz[2],
         sz[3],
         status.to_v24_byte(),
-        0x00, // Format flags MUST be 0 in P4.
+        0x00, // Format flags must be 0 in P4.
     ])
 }
 
@@ -474,7 +474,7 @@ pub fn serialize_id3v24(
     out.extend_from_slice(b"ID3");
     out.push(4); // ID3v2.4
     out.push(0); // revision 0
-    out.push(0); // header flags MUST be 0 in P4.
+    out.push(0); // header flags must be 0 in P4.
     out.extend_from_slice(&encode_synchsafe(body.len() as u32));
     out.extend_from_slice(&body);
 
@@ -487,12 +487,12 @@ pub fn serialize_id3v24(
 }
 
 /// Verify the staged temp file on disk:
-/// - Reads the ACTUAL tag bytes `[0 .. expected_tag_bytes.len()]` from `temp_path` and checks
+/// - Reads the actual tag bytes `[0 .. expected_tag_bytes.len()]` from `temp_path` and checks
 ///   exact byte-for-byte equality with `expected_tag_bytes`.
 /// - Independently parses `temp_path` and verifies P0 or strict P4 profile (UTF-8 text, zero
 ///   tag/frame format flags, no structural errors).
 /// - Independently checks every opaque frame's actual on-disk 10-byte header, logical payload
-///   length & SHA-256, AND preserves exact relative order of opaque frames.
+///   length & SHA-256, and preserves exact relative order of opaque frames.
 pub fn verify_written_temp_file(
     temp_path: &Path,
     expected_tag_bytes: &[u8],
@@ -527,7 +527,7 @@ pub fn verify_written_temp_file_full(
     )
 }
 
-/// Complete post-write verification against BOTH the serialized tag bytes AND the source-derived
+/// Complete post-write verification against both the serialized tag bytes and the source-derived
 /// accounting expectations + read-only locks.
 pub fn verify_written_temp_file_with_accounting(
     temp_path: &Path,
@@ -551,7 +551,7 @@ pub fn verify_written_temp_file_with_accounting(
         ));
     }
 
-    // 1. Read ACTUAL tag bytes directly from disk and compare byte-for-byte with expected_tag_bytes!
+    // 1. Read actual tag bytes directly from disk and compare byte-for-byte with expected_tag_bytes.
     let mut actual_tag_bytes = vec![0u8; expected_tag_bytes.len()];
     if !actual_tag_bytes.is_empty() {
         f.seek(SeekFrom::Start(0))
@@ -566,7 +566,7 @@ pub fn verify_written_temp_file_with_accounting(
         }
     }
 
-    // 2. Independently stream-hash the preserved region on disk if expected SHA-256 is provided!
+    // 2. Independently stream-hash the preserved region on disk if expected SHA-256 is provided.
     if let Some(exp_sha) = expected_preserved_sha256 {
         f.seek(SeekFrom::Start(expected_tag_bytes.len() as u64))
             .map_err(|e| format!("Ошибка позиционирования к аудиообласти временного файла: {e}"))?;
@@ -651,7 +651,7 @@ pub fn verify_written_temp_file_with_accounting(
         return Err("Итоговый блок ID3v2 не соответствует профилю P4".into());
     }
 
-    // 4. Verify EVERY frame: zero format flags, UTF-8 text encoding, AND exact order + header + logical payload of opaque frames!
+    // 4. Verify every frame: zero format flags, UTF-8 text encoding, and exact order + header + logical payload of opaque frames.
     let mut next_opaque_idx = 0usize;
     for frame in &blk.frames {
         if !frame.format_flags.is_zero() {
@@ -751,7 +751,7 @@ pub fn verify_written_temp_file_with_accounting(
             _ => {}
         }
 
-        // Verify opaque expectations IN ORDER reading ACTUAL 10-byte headers from `actual_tag_bytes` on disk!
+        // Verify opaque expectations in order reading actual 10-byte headers from `actual_tag_bytes` on disk.
         let payload_opt = match &frame.content {
             ParsedFrameContent::OpaqueCompatible { raw_payload, .. }
             | ParsedFrameContent::Geob { raw_payload, .. }
@@ -801,7 +801,7 @@ pub fn verify_written_temp_file_with_accounting(
         ));
     }
 
-    // 5. Verify all verbatim read-only frame expectations directly against disk bytes & status flags!
+    // 5. Verify all verbatim read-only frame expectations directly against disk bytes & status flags.
     for ro_exp in readonly_checks {
         let found = blk.frames.iter().any(|fr| {
             if fr.original_id != ro_exp.id || !fr.status_flags.read_only {
@@ -840,8 +840,8 @@ pub fn verify_written_temp_file_with_accounting(
 }
 
 /// Independently verify parsed ID3v2.4 output frames against source-derived accounting expectations:
-/// catches ANY silent value truncation, missing frame, duplicate singleton (e.g. PCNT),
-/// or altered read-only payload BEFORE replacing the original file!
+/// catches any silent value truncation, missing frame, duplicate singleton (e.g. PCNT),
+/// or altered read-only payload before replacing the original file.
 pub fn verify_parsed_frames_against_accounting(
     frames: &[RawId3v2Frame],
     acc: &SourceAccountingExpectations,
@@ -1008,7 +1008,7 @@ fn parsed_accounting_content(frame: &RawId3v2Frame) -> Option<ExpectedContent> {
 }
 
 /// Independently parse serialized ID3v2.4 tag bytes in memory and verify them against
-/// source-derived accounting expectations BEFORE creating or replacing any file on disk.
+/// source-derived accounting expectations before creating or replacing any file on disk.
 pub fn verify_serialized_tag_against_accounting(
     tag_bytes: &[u8],
     acc: &SourceAccountingExpectations,

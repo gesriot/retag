@@ -2,20 +2,20 @@
 //! 1. `RETAG_RUN_DIST4=1`:
 //!    - Captures Light & Dark macOS WKWebView screenshots (`dist/retag-04-shots/` by default, or `RETAG_SHOTS_DIR`)
 //!      at 1220x780 & 900x600 (empty + populated) using native `WKWebView.takeSnapshotWithConfiguration:completionHandler:`.
-//!    - Verifies end-to-end editing on FRESH PHYSICAL COPIES (in `/tmp`) of the 4 MP3 files in `dist/`:
+//!    - Verifies end-to-end editing on fresh physical copies (in `/tmp`) of the 4 MP3 files in `dist/`:
 //!      4 GEOB + 4 TSSE = Google, batch Album "Проверка ё", 2 artists "Лена"/"Олег", autonumber `01/4`–`04/4`,
 //!      1-click save without Summary, 2nd save Unchanged (identical bytes + mtime), reopen via button import path,
-//!      INDEPENDENT raw-byte verification of every GEOB frame (header + payload) & preserved-region SHA-256,
-//!      and verifies the 4 original MP3s in `dist/` remain 100% untouched (SHA-256 match).
+//!      independent raw-byte verification of every GEOB frame (header + payload) & preserved-region SHA-256,
+//!      and SHA-256 checks that the four original MP3s in `dist/` are unchanged.
 //!    - Verifies 990 + 11 atomic rejection vs 990 + 10 acceptance + duplicate skip + drop/button parity.
 //! 2. `RETAG_RUN_WIN1000=1`:
-//!    - Single 1,000-file import (1 MiB APIC + 256 KiB audio each, ~1.25 GiB dataset) inside the REAL WKWebView window.
-//!    - Measures time to first 50 rows rendered, all 1,000 rows rendered, all 1,000 snapshots (bounded <= 4 threads),
-//!      full 1,000-file save, peak RSS (`ru_maxrss`), REAL user-action-to-visible-paint latency (<= 200 ms target!)
-//!      for selection, input, and scroll during active import, active snapshots, and active 1,000-file save,
-//!      and separate Import / Snapshot / Save cancellation verification!
+//!    - Single 1,000-file import (1 MiB APIC + 256 KiB audio each, ~1.25 GiB dataset) inside the real WKWebView window.
+//!    - Times rendering of the first 50 rows and all 1,000 rows, snapshot creation (up to four threads)
+//!      and the full save. Records peak RSS (`ru_maxrss`).
+//!    - Measures how quickly selection, typing and scrolling appear on screen during import, snapshot
+//!      creation and saving (target ≤ 200 ms). Checks cancellation separately for each operation.
 //!
-//! When neither env var is set, exits 0 immediately so `cargo test --workspace --locked` stays 100% autonomous.
+//! With neither variable set, the harness exits successfully without running either scenario.
 
 #[path = "../../tests/common/form.rs"]
 mod form_driver;
@@ -74,12 +74,12 @@ fn peak_rss_mib() -> f64 {
     unsafe {
         getrusage(0, &mut ru);
     }
-    // On macOS, ru_maxrss is in bytes!
+    // On macOS, ru_maxrss is in bytes.
     (ru.ru_maxrss as f64) / (1024.0 * 1024.0)
 }
 
 // ============================================================================
-// INDEPENDENT Raw ID3v2.4 Verifier (zero reliance on `retag::tags` parser!)
+// Independent ID3v2.4 byte checks without the `retag::tags` parser.
 // ============================================================================
 
 struct RawId3Snapshot {
@@ -254,7 +254,7 @@ fn install_js_error_hook(webview: &WebView) {
 }
 
 // ============================================================================
-// MODE 1: 4 Real MP3 Physical Copies + Light/Dark Screenshots + 990+10/990+11
+// Mode 1 covers four MP3 copies, light and dark screenshots, and the 990+10 and 990+11 limits.
 // ============================================================================
 
 fn run_dist4_and_screenshots(tmp_root: &Path) {
@@ -268,7 +268,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
         .unwrap_or_else(|_| dist_dir.join("retag-04-shots"));
     fs::create_dir_all(&shots_dir).expect("create shots dir");
 
-    // 1. Discover & hash the 4 original MP3s in dist/ BEFORE doing anything!
+    // 1. Discover & hash the 4 original MP3s in dist/ before doing anything.
     let mut orig_mp3s: Vec<PathBuf> = fs::read_dir(&dist_dir)
         .expect("read dist")
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -285,7 +285,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
         orig_hashes.push((p.clone(), h));
     }
 
-    // 2. Make FRESH PHYSICAL COPIES in /tmp (verify distinct dev/ino, nlink==1, !is_symlink!)
+    // 2. Make fresh copies in /tmp and verify distinct file identities, one link each and no symlinks.
     let copies_dir = tmp_root.join("copies");
     fs::create_dir_all(&copies_dir).expect("create copies dir");
 
@@ -321,7 +321,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
         limit_paths.push(p);
     }
 
-    // 4. Launch REAL macOS tao + wry WKWebView with with_drag_drop_handler registered!
+    // 4. Launch real macOS tao + wry WKWebView with with_drag_drop_handler registered.
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
@@ -611,7 +611,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                                 && g.entries.iter().all(|e| e.snapshot.is_some())
                         };
                         if ready {
-                            // Verify 4 GEOB and 4 TSSE = Google in workspace!
+                            // Verify 4 GEOB and 4 TSSE = Google in workspace.
                             {
                                 let g = ws.lock().unwrap();
                                 let mut geob_total = 0usize;
@@ -721,7 +721,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                         }
                         if let Some(result) = probes.lock().unwrap().remove("batchDone") {
                                 assert!(result["error"].is_null(), "{result}");
-                                // Verify draft values in workspace before screenshotting!
+                                // Verify draft values in workspace before screenshotting.
                                 {
                                     let g = ws.lock().unwrap();
                                     for (idx, e) in g.entries.iter().enumerate() {
@@ -856,7 +856,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                             state.window_logical_width = 1220.0;
                             *win_width_shared.lock().unwrap() = 1220.0;
                             set_window_dark_mode(&webview, false);
-                            // Click Save (1-click, no Summary!)
+                            // Click Save (1-click, no Summary).
                             let _ = webview.evaluate_script("document.getElementById('btnSave').click();");
                             set_phase(
                                 &mut phase,
@@ -911,7 +911,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                             }
                             println!("[dist4] Verified 2nd save Unchanged: identical bytes AND identical mtime on all 4 copies!");
 
-                            // Remove all 4 files & reopen via start_background_import (exact button-import path!)
+                            // Remove all 4 files & reopen via start_background_import (exact button-import path).
                             let ids: Vec<u64> = ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                             ws.lock().unwrap().remove_entries(&ids);
                             state.selected_ids.clear();
@@ -957,8 +957,8 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                                 assert!(!e.has_unsaved_changes());
                             }
                         }
-                        // 2. INDEPENDENT raw-byte verification of EVERY GEOB frame (10-byte header + payload)
-                        //    + TSSE=Google + preserved-region SHA-256!
+                        // 2. Independently verify each GEOB frame (10-byte header and payload),
+                        //    TSSE=Google and the SHA-256 of the preserved region.
                         for p in &copy_paths {
                             let before = &orig_raw_snapshots[p];
                             let after = independent_parse_id3v2(p);
@@ -1066,7 +1066,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
                             println!("[dist4] Saved screenshot: {} ({} KiB)", p.display(), b.len() / 1024);
                         }
 
-                        // Final verification: all 4 ORIGINAL MP3s in dist/ remain 100% UNCHANGED!
+                        // Final verification: all 4 original MP3s in dist/ remain 100% unchanged.
                         for (orig, baseline) in &orig_hashes {
                             let now = sha256_hex(&fs::read(orig).unwrap());
                             assert_eq!(&now, baseline, "ORIGINAL dist MP3 WAS MODIFIED: {}", orig.display());
@@ -1082,7 +1082,7 @@ fn run_dist4_and_screenshots(tmp_root: &Path) {
 }
 
 // ============================================================================
-// MODE 2: Real WKWebView 1,000-File Single-Import Benchmark + Responsiveness + Cancel
+// Mode 2 measures a single 1,000-file import, WKWebView responsiveness and cancellation.
 // ============================================================================
 
 fn run_window_1000_bench(tmp_root: &Path) {
@@ -1253,7 +1253,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                         );
                         if phase == Phase::WaitInit {
                             t_import_start = Instant::now();
-                            // Single 1,000-file drop into REAL WKWebView window!
+                            // Single 1,000-file drop into real WKWebView window.
                             let _ = proxy.send_event(UserEvent::NativeDrop {
                                 paths: paths.clone(),
                                 position: Some((200, 260)),
@@ -1362,8 +1362,8 @@ fn run_window_1000_bench(tmp_root: &Path) {
                     }
                 }
 
-                // Launch REAL user-action-to-visible-paint probes (selection, input, scroll)
-                // during active Import, active Snapshots, and active 1,000-file Save!
+                // Launch real user-action-to-visible-paint probes (selection, input, scroll)
+                // during active Import, active Snapshots, and active 1,000-file Save.
                 let can_probe_phase = match phase {
                     Phase::ImportRunning => {
                         t_first50_dom.is_some()
@@ -1397,7 +1397,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                     };
                     action_in_flight = Some((seq, phase_lbl, kind_lbl, Instant::now()));
                     let js = match step {
-                        // 0: REAL SELECTION (mousedown on visible non-selected row -> Rust IPC -> app.syncSelection -> .vrow.sel + #fTitle -> rAF!)
+                        // 0. Measure selection from mousedown through Rust IPC to the highlighted row and #fTitle at rAF.
                         0 => format!(
                             r#"(() => {{
                                 const vlist = document.getElementById('vlist');
@@ -1442,7 +1442,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 finish();
                             }})()"#
                         ),
-                        // 1: REAL INPUT (focus #fTitle -> type + input event -> Rust form input -> app.updateRow -> visible row title cell + rAF!)
+                        // 1. Measure input in #fTitle through the Rust form update to the visible title cell at rAF.
                         1 => format!(
                             r#"(() => {{
                                 const inp = document.getElementById('fTitle');
@@ -1482,7 +1482,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 finish();
                             }})()"#
                         ),
-                        // 2: REAL SCROLL DOWN (jump well outside current viewport -> render target virtual row -> rAF!)
+                        // 2. Scroll past the viewport and measure when the target virtual row renders at rAF.
                         2 => format!(
                             r#"(() => {{
                                 const n = (state.rows || []).length;
@@ -1518,7 +1518,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 finish();
                             }})()"#
                         ),
-                        // 3: REAL SCROLL BACK UP TO TOP (jump back from middle/bottom to row 0 -> render row 0 -> rAF!)
+                        // 3. Scroll back to the top and measure when row 0 renders at rAF.
                         _ => format!(
                             r#"(() => {{
                                 const vlist = document.getElementById('vlist');
@@ -1601,7 +1601,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                             {
                                 // Snapshots completed concurrently during streaming import; run a dedicated
                                 // pure-snapshots pass over all 1,000 loaded rows so we measure select/input/scroll
-                                // during pure active snapshots as well!
+                                // during pure active snapshots as well.
                                 snaps_probe_retriggered = true;
                                 action_step = 0;
                                 let jobs: Vec<(u64, u64, PathBuf, u64, u64)> = {
@@ -1735,7 +1735,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                     }
 
                     Phase::StartCancelSaveTest => {
-                        // Edit all 1,000 files again, start Save, cancel mid-flight!
+                        // Edit all 1,000 files again, start Save, cancel mid-flight.
                         let ids: Vec<u64> = ws.lock().unwrap().entries.iter().map(|e| e.id).collect();
                         {
                             let mut g = ws.lock().unwrap();
@@ -1799,7 +1799,7 @@ fn run_window_1000_bench(tmp_root: &Path) {
                                 !cancelled_items.is_empty(),
                                 "Expected unprocessed cancelled files on mid-flight save cancel!"
                             );
-                            // Verify every unprocessed file kept its unsaved draft intact!
+                            // Verify every unprocessed file kept its unsaved draft intact.
                             {
                                 let g = ws.lock().unwrap();
                                 for (id, _, _) in &cancelled_items {

@@ -75,14 +75,14 @@ fn batch_empty_replace_preserves_all_four_fields_and_explicit_clear_works() {
     assert_eq!(a1.artists, vec!["Art1"]);
     assert_eq!(a2.artists, vec!["Art2"]);
 
-    // Artist Replace with one valid + one extra blank row keeps only non-empty artists cleanly!
+    // Artist Replace with one valid + one extra blank row keeps only non-empty artists cleanly.
     ws.replace_batch_artists(&ids, &["Лена", "   "]);
     assert_eq!(
         ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap().artists,
         vec!["Лена"]
     );
 
-    // Explicit Clear still clears properly!
+    // Explicit Clear still clears properly.
     ws.set_mode(&ids, FormField::Album, FieldMode::Clear);
     assert_eq!(ws.entry(ids[0]).unwrap().analysis.as_ref().unwrap().album, None);
 }
@@ -118,7 +118,7 @@ fn reload_new_manual_extra_vs_disappeared_extra_autonumber_and_stale_err() {
         FieldEdit::Set("01/1".into())
     );
 
-    // External change to TIT2 only (still no TCON) -> new manual TCON and autonumber survive cleanly!
+    // External change to TIT2 only (still no TCON) -> new manual TCON and autonumber survive cleanly.
     fs::write(
         &path,
         v24_song(&[make_v24_frame("TIT2", [0, 0], &text_payload_utf8("Two"))]),
@@ -131,7 +131,7 @@ fn reload_new_manual_extra_vs_disappeared_extra_autonumber_and_stale_err() {
         FieldEdit::Set("01/1".into())
     );
 
-    // Now external file ADDS a TCON on disk -> collides with our new manual TCON -> NeedsDecision!
+    // Now external file adds a TCON on disk -> collides with our new manual TCON -> NeedsDecision.
     fs::write(
         &path,
         v24_song(&[
@@ -146,11 +146,11 @@ fn reload_new_manual_extra_vs_disappeared_extra_autonumber_and_stale_err() {
         ReadinessKind::NeedsDecision
     );
 
-    // Explicit resolution via resolve_reload_mismatch -> Ready again!
+    // Explicit resolution via resolve_reload_mismatch -> Ready again.
     ws.resolve_reload_mismatch(id, "TCON", true);
     assert_eq!(ws.entry(id).unwrap().readiness(), ReadinessKind::Ready);
 
-    // Late Err reload with stale expected_gen / expected_draft MUST be ignored without corrupting state!
+    // Late Err reload with stale expected_gen / expected_draft must be ignored without corrupting state.
     let old_gen = ws.entry(id).unwrap().content_generation - 1;
     let old_draft = ws.entry(id).unwrap().draft_version;
     ws.commit_reload_result_checked(
@@ -189,7 +189,7 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
     );
     let ids = ws.add_files(&[p1, p2, p3]).added_ids;
 
-    // 1. P0 plan WITHOUT snapshot must be rejected by verify_frozen_plan_current!
+    // 1. P0 plan without snapshot must be rejected by verify_frozen_plan_current.
     ws.type_field(ids[0], FormField::Title, "");
     ws.type_field(ids[1], FormField::Title, "");
     let frozen_no_snap = ws.freeze_save_plan(&[ids[0], ids[1]], &HashSet::new());
@@ -199,7 +199,7 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
         "P0 plan without snapshot hash must not verify"
     );
 
-    // 2. Build snapshots -> verifies cleanly; then SHRINK P0 set from 2 -> 1 -> MUST reject!
+    // 2. Build snapshots -> verifies cleanly; then shrink P0 set from 2 -> 1 -> must reject.
     for &id in &ids {
         ws.build_snapshot_for_entry(id, None).unwrap();
     }
@@ -216,7 +216,7 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
         "shrunk P0 group must fail post-snapshot revalidation!"
     );
 
-    // 3. Cancellation on mixed group (1 ready, 1 unchanged, 1 excluded): EVERY file accounted for ONCE!
+    // 3. Cancellation on mixed group (1 ready, 1 unchanged, 1 excluded): every file accounted for once.
     let mut excl = HashSet::new();
     excl.insert(ids[2]);
     let plan_mix = ws.build_save_plan(&ids, &excl);
@@ -239,7 +239,7 @@ fn frozen_plan_rejects_shrunk_p0_and_missing_p0_snapshot_and_accounts_all_on_can
 fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() {
     let dir = TempTestDir::new("task02-t4-flags");
 
-    // 1. file-alter-preservation=1 on TIT2 + ID3v1 tail (removed on rebuild) -> NeedsDecision -> exclusion omits TIT2 -> triggers P0 full clear!
+    // 1. file-alter-preservation=1 on TIT2 + ID3v1 tail (removed on rebuild) -> NeedsDecision -> exclusion omits TIT2 -> triggers P0 full clear.
     let fap_tit2 = make_v24_frame("TIT2", [0x20, 0], &text_payload_utf8("FapTitle"));
     let mut v1 = [0u8; 128];
     v1[0..3].copy_from_slice(b"TAG");
@@ -254,7 +254,7 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
     );
     ws.set_extra_included(id_fap, "flag_fap:basic:TIT2", false);
     assert_eq!(ws.entry(id_fap).unwrap().readiness(), ReadinessKind::Ready);
-    // Excluding sole frame turns meaningful file into P0 full clear!
+    // Excluding sole frame turns meaningful file into P0 full clear.
     assert!(
         ws.entry(id_fap)
             .unwrap()
@@ -272,9 +272,9 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
 
     // 2. Read-only front cover APIC + read-only extra TCON:
     //    - editing raises NeedsDecision
-    //    - excluding omits frame (NEVER writes forbidden value)
-    //    - re-editing invalidates old exclusion and raises NeedsDecision again!
-    //    - revert_basic_field_edit / revert_extra_edit preserves original read-only frame!
+    //    - excluding omits frame (never writes forbidden value)
+    //    - re-editing invalidates old exclusion and raises NeedsDecision again.
+    //    - revert_basic_field_edit / revert_extra_edit preserves original read-only frame.
     let jpg1 = sample_jpeg();
     let jpg2 = sample_jpeg_with_luma(160, true);
     let ro_apic = make_v24_frame("APIC", [0x10, 0], &apic_payload_utf8("image/jpeg", 3, "", &jpg1));
@@ -301,12 +301,12 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
         ReadinessKind::NeedsDecision
     );
 
-    // Exclude both -> Ready, and NEITHER forbidden cover NOR forbidden genre is emitted!
+    // Exclude both -> Ready, and neither forbidden cover nor forbidden genre is emitted.
     ws2.set_extra_included(id_ro, "readonly:APIC_FRONT", false);
     ws2.set_extra_included(id_ro, "readonly:extra:TCON", false);
     assert_eq!(ws2.entry(id_ro).unwrap().readiness(), ReadinessKind::Ready);
 
-    // Re-editing TCON MUST invalidate prior exclusion and re-trigger NeedsDecision!
+    // Re-editing TCON must invalidate prior exclusion and re-trigger NeedsDecision.
     ws2.edit_extra_item(
         id_ro,
         "TCON",
@@ -318,7 +318,7 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
         "re-editing after read-only exclusion must require decision again"
     );
 
-    // Revert TCON -> preserves original read-only Classical; keep APIC excluded -> saves cleanly!
+    // Revert TCON -> preserves original read-only Classical; keep APIC excluded -> saves cleanly.
     ws2.revert_extra_edit(id_ro, "TCON");
     assert_eq!(ws2.entry(id_ro).unwrap().readiness(), ReadinessKind::Ready);
     save_and_verify_ok(&mut ws2, id_ro);
@@ -342,14 +342,14 @@ fn t4_flags_file_alter_front_cover_extra_revert_reedit_and_p0_after_exclusion() 
 fn streaming_logical_pagination_handles_dli_and_ff_00_00_across_64k_chunk_boundary() {
     let dir = TempTestDir::new("task02-chunk-unsync");
     // Build logical payload > 70 KiB with `0xFF, 0x00` placed so its raw unsynced `0xFF, 0x00, 0x00`
-    // straddles the exact 65,536-byte streaming chunk boundary!
+    // straddles the exact 65,536-byte streaming chunk boundary.
     let mut logical = vec![b'X'; 70_000];
     logical[65_535] = 0xFF;
     logical[65_536] = 0x00;
     logical[65_537] = b'!';
     *logical.last_mut().unwrap() = b'Z';
 
-    // Apply single-pass unsync to logical bytes -> 0xFF at raw 65_535, inserted 0x00 at raw 65_536, real 0x00 at raw 65_537!
+    // Apply single-pass unsync to logical bytes -> 0xFF at raw 65_535, inserted 0x00 at raw 65_536, real 0x00 at raw 65_537.
     let mut unsynced = Vec::with_capacity(logical.len() + 16);
     for &b in &logical {
         if b == 0xFF {
@@ -374,7 +374,7 @@ fn streaming_logical_pagination_handles_dli_and_ff_00_00_across_64k_chunk_bounda
     assert_eq!(rec.payload_raw_len, Some(unsynced.len()), "payload_raw_len must exclude 4-byte DLI");
     assert!(rec.payload_unsync);
 
-    // Read page straddling the 65,535 boundary!
+    // Read page straddling the 65,535 boundary.
     let mid = Workspace::load_raw_page_from_path(
         &path,
         RawInspectMode::LogicalPayload,
@@ -387,7 +387,7 @@ fn streaming_logical_pagination_handles_dli_and_ff_00_00_across_64k_chunk_bounda
     .unwrap();
     assert_eq!(mid.total_len, logical.len());
     assert_eq!(mid.page_len, 256);
-    // Logical bytes around 65_535 must be: 5x 'X', 0xFF, 0x00, '!', 8x 'X' (NO double de-unsync!)
+    // Logical bytes around 65_535 must be: 5x 'X', 0xFF, 0x00, '!', 8x 'X' (no double de-unsync).
     assert!(
         mid.hex.contains("58 58 58 58 58 FF 00 21"),
         "FF 00 00 across 64 KiB boundary must decode to FF 00 once: {}",

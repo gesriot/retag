@@ -101,15 +101,15 @@ fn t8_finderinfo_resourcefork_live_finder_tag_and_post_replace_rollback() {
         .unwrap()
         .success());
 
-    // Index & snapshot BEFORE changing ONLY Finder tag
+    // Index & snapshot before changing only Finder tag
     let mut ws = Workspace::new();
     let id = ws.add_files(&[p.clone()]).added_ids[0];
     ws.build_snapshot_for_entry(id, None).unwrap();
 
-    // Update ONLY Finder tag xattr externally (MP3 bytes & mtime stay identical)
+    // Update only Finder tag xattr externally (MP3 bytes & mtime stay identical)
     set_xattr_checked(&p, "com.apple.metadata:_kMDItemUserTags", b"tag-v2-live");
 
-    // Edit and save -> MUST succeed AND preserve live updated Finder tag + FinderInfo + ResourceFork + ACL + crtime!
+    // Edit and save -> must succeed and preserve live updated Finder tag + FinderInfo + ResourceFork + ACL + crtime.
     ws.type_field(id, FormField::Title, "Updated");
     save_and_verify_ok(&mut ws, id);
 
@@ -134,7 +134,7 @@ fn t8_finderinfo_resourcefork_live_finder_tag_and_post_replace_rollback() {
         .unwrap();
     assert!(String::from_utf8_lossy(&ls_out.stdout).contains("everyone allow read,readattr"));
 
-    // Now test POST-REPLACE failure rollback (simulated post-replace re-read failure)!
+    // Now test post-replace failure rollback (simulated post-replace re-read failure).
     let bytes_before_rollback = read_file_bytes(&p);
     let snap_before = ws.entry(id).unwrap().snapshot.clone().unwrap();
     let serialized = serialize_id3v24(
@@ -170,7 +170,7 @@ fn t8_finderinfo_resourcefork_live_finder_tag_and_post_replace_rollback() {
         "unexpected err: {err_msg}"
     );
 
-    // Original file bytes, crtime, FinderInfo, ResourceFork, Finder tags, and ACL must be 100% restored!
+    // Original file bytes, crtime, FinderInfo, ResourceFork, Finder tags, and ACL must be 100% restored.
     assert_eq!(read_file_bytes(&p), bytes_before_rollback);
     assert_eq!(get_xattr_checked(&p, "com.apple.FinderInfo"), finder_info);
     assert_eq!(get_xattr_checked(&p, "com.apple.ResourceFork"), rfork);
@@ -185,7 +185,7 @@ fn t8_finderinfo_resourcefork_live_finder_tag_and_post_replace_rollback() {
         .unwrap();
     assert!(String::from_utf8_lossy(&ls_after.stdout).contains("everyone allow read,readattr"));
 
-    // No stray .retag-bak-* or .retag-tmp-* files left in directory!
+    // No stray .retag-bak-* or .retag-tmp-* files left in directory.
     let leftover: Vec<String> = std::fs::read_dir(&dir.path)
         .unwrap()
         .filter_map(|e| e.ok())
@@ -211,7 +211,7 @@ fn late_symlink_hardlink_and_cover_no_materialize_guards() {
     );
     data.extend_from_slice(&sample_mp3_audio());
 
-    // 1. Late hardlink added after snapshot -> save MUST refuse and keep file untouched!
+    // 1. Late hardlink added after snapshot -> save must refuse and keep file untouched.
     let p_hl = dir.write_file("hl_target.mp3", &data);
     let mut ws = Workspace::new();
     let id_hl = ws.add_files(&[p_hl.clone()]).added_ids[0];
@@ -226,7 +226,7 @@ fn late_symlink_hardlink_and_cover_no_materialize_guards() {
     assert_eq!(read_file_bytes(&p_hl), data);
     std::fs::remove_file(&alias).unwrap();
 
-    // 2. Late symlink replacement after snapshot -> save MUST refuse and keep target untouched!
+    // 2. Late symlink replacement after snapshot -> save must refuse and keep target untouched.
     let p_sym = dir.write_file("sym_target.mp3", &data);
     let p_real = dir.write_file("real_other.mp3", &data);
     let id_sym = ws.add_files(&[p_sym.clone()]).added_ids[0];
@@ -240,7 +240,7 @@ fn late_symlink_hardlink_and_cover_no_materialize_guards() {
     assert!(!rep2.unsupported.is_empty() || !rep2.errors.is_empty());
     assert_eq!(read_file_bytes(&p_real), data);
 
-    // 3. read_file_bytes_no_materialize refuses symlinks cleanly!
+    // 3. read_file_bytes_no_materialize refuses symlinks cleanly.
     let img_real = dir.write_file(
         "cover.jpg",
         &[0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F'],
@@ -274,7 +274,7 @@ fn generation_races_frozen_plan_invalidation_and_draft_version_safety() {
     let sc1 = ws.entry(id).unwrap().scanned.as_ref().unwrap();
     let snap1 = compute_file_snapshot(&p, sc1.preserved_start, sc1.preserved_len, None).unwrap();
 
-    // Reload bumps generation to gen2; stale snapshot for gen1 MUST be ignored!
+    // Reload bumps generation to gen2; stale snapshot for gen1 must be ignored.
     ws.reload_discard_edits(id).unwrap();
     let gen2 = ws.entry(id).unwrap().content_generation;
     assert!(gen2 > gen1);
@@ -295,14 +295,14 @@ fn generation_races_frozen_plan_invalidation_and_draft_version_safety() {
     assert_eq!(frozen.plan.full_clear_ids, vec![id]);
     assert!(ws.verify_frozen_plan_current(&frozen).is_ok());
 
-    // Any edit invalidates the frozen plan (e.g. one-time full-clear confirmation)!
+    // Any edit invalidates the frozen plan (e.g. one-time full-clear confirmation).
     ws.type_field(id, FormField::Album, "Now Not Empty");
     assert!(
         ws.verify_frozen_plan_current(&frozen).is_err(),
         "frozen plan must become invalid after draft edit"
     );
 
-    // Prepare save job, then verify edits are blocked while Saving!
+    // Prepare save job, then verify edits are blocked while Saving.
     let frozen2 = ws.freeze_save_plan(&[id], &HashSet::new());
     let job = ws
         .prepare_save_job(id, frozen2.targets.get(&id))
@@ -329,7 +329,7 @@ fn generation_races_frozen_plan_invalidation_and_draft_version_safety() {
 #[cfg(target_os = "macos")]
 fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw() {
     let dir = TempTestDir::new("task01-edges");
-    // 1. Multi-value TIT2 and TALB (2 values each) + edit only Artist -> TIT2 & TALB MUST preserve 2 values!
+    // 1. Multi-value TIT2 and TALB (2 values each) + edit only Artist -> TIT2 & TALB must preserve 2 values.
     let mut tit2_payload = vec![0x03];
     tit2_payload.extend_from_slice(b"Part One\0Part Two");
     let mut talb_payload = vec![0x03];
@@ -382,7 +382,7 @@ fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw()
     assert!(DateValue::parse_iso("2020-01-01T12:34:5").is_err());
     assert!(DateValue::parse_iso("2024-05-06T07:08:09").is_ok());
 
-    // 3. Autonumber u32 overflow check -> graceful Err, never panics!
+    // 3. Autonumber u32 overflow check -> graceful Err, never panics.
     let p2 = dir.write_file("ovf2.mp3", &data);
     let id2 = ws.add_files(&[p2]).added_ids[0];
     let ovf_err = ws.apply_autonumber(
@@ -397,9 +397,9 @@ fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw()
     );
     assert!(ovf_err.is_err(), "u32::MAX + 1 autonumber must return Err");
 
-    // 4. Paginated raw inspector: >2 MiB frame AND unsync frame (RawDiskBytes vs LogicalPayload)
+    // 4. Paginated raw inspector: >2 MiB frame and unsync frame (RawDiskBytes vs LogicalPayload)
     let mut big_payload = vec![0x00, 0x00, 0x00, 0x00]; // GEOB header (enc=0, empty mime, fname, desc)
-    // Add 0xFF 0x00 sequence early so unsync differs from raw!
+    // Add 0xFF 0x00 sequence early so unsync differs from raw.
     big_payload.extend_from_slice(&[0xFF, 0x00, 0xAA, 0xBB]);
     big_payload.resize(2_300_000, b'A');
     *big_payload.last_mut().unwrap() = b'Z';
@@ -432,7 +432,7 @@ fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw()
     assert_eq!(pay_log_len, big_payload.len());
     assert_ne!(pay_raw_len, pay_log_len);
 
-    // Page 0 of RawDiskBytes vs LogicalPayload MUST differ (raw has 0xFF 0x00 0x00, logical has 0xFF 0x00)
+    // Page 0 of RawDiskBytes vs LogicalPayload must differ (raw has 0xFF 0x00 0x00, logical has 0xFF 0x00)
     let raw_p0 = Workspace::load_raw_page_from_path(
         &p_big,
         RawInspectMode::RawDiskBytes,
@@ -457,7 +457,7 @@ fn untouched_multivalue_count_date_edges_autonumber_overflow_and_paginated_raw()
     assert_eq!(log_p0.total_len, big_payload.len());
     assert_ne!(raw_p0.hex, log_p0.hex);
 
-    // Last page of BOTH modes MUST reach exact last byte 'Z' (0x5A) beyond 2 MiB!
+    // Last page of both modes must reach exact last byte 'Z' (0x5A) beyond 2 MiB.
     let last_raw_off = raw_p0.total_len.saturating_sub(64);
     let raw_last = Workspace::load_raw_page_from_path(
         &p_big,
@@ -495,10 +495,10 @@ fn mixed_drop_dedup_and_atomic_1000_limit_boundary() {
     let dir = TempTestDir::new("task01-drop-limit");
     let audio = sample_mp3_audio();
 
-    // 1. Mixed drop containing a folder AND a file already inside that folder!
+    // 1. Mixed drop containing a folder and a file already inside that folder.
     let sub = dir.path.join("album");
     std::fs::create_dir(&sub).unwrap();
-    let f1 = sub.join("01.MP3"); // uppercase extension must be accepted!
+    let f1 = sub.join("01.MP3"); // uppercase extension must be accepted.
     let f2 = sub.join("02.mp3");
     let f3 = sub.join("notes.txt");
     std::fs::write(&f1, &audio).unwrap();
@@ -514,7 +514,7 @@ fn mixed_drop_dedup_and_atomic_1000_limit_boundary() {
     );
     assert!(!rep.limit_exceeded);
 
-    // 2. Atomic 1,000 limit: 990 + 11 cancels completely; 990 + 10 + duplicates succeeds (1,000)!
+    // 2. Atomic 1,000 limit: 990 + 11 cancels completely; 990 + 10 + duplicates succeeds (1,000).
     let bulk_dir = dir.path.join("bulk");
     std::fs::create_dir(&bulk_dir).unwrap();
     let mut paths_990 = Vec::with_capacity(990);
@@ -535,13 +535,13 @@ fn mixed_drop_dedup_and_atomic_1000_limit_boundary() {
     assert_eq!(r1.added_ids.len(), 990);
     assert_eq!(ws_lim.entries.len(), 990);
 
-    // 990 + 11 -> MUST cancel atomically (workspace stays 990!)
+    // 990 + 11 -> must cancel atomically (workspace stays 990).
     let r_over = ws_lim.add_mixed_paths(&paths_11, false);
     assert!(r_over.limit_exceeded, "990 + 11 must exceed 1000 limit");
     assert!(r_over.added_ids.is_empty());
     assert_eq!(ws_lim.entries.len(), 990, "atomic cancel must preserve 990");
 
-    // 990 + 10 new + 5 already-present duplicates -> MUST succeed and become exactly 1,000!
+    // 990 + 10 new + 5 already-present duplicates -> must succeed and become exactly 1,000.
     let mut mixed_10_plus_dups = paths_11[..10].to_vec();
     mixed_10_plus_dups.extend_from_slice(&paths_990[..5]);
     let r_ok = ws_lim.add_mixed_paths(&mixed_10_plus_dups, false);
@@ -570,7 +570,7 @@ fn t9_mandatory_scenarios() {
         dir.write_file(name, &d)
     };
 
-    // Scenario A: 100 typical clean files -> batch album + autonumber -> saved without summary!
+    // Scenario A: 100 typical clean files -> batch album + autonumber -> saved without summary.
     let mut paths_100 = Vec::with_capacity(100);
     for i in 0..100 {
         paths_100.push(make_clean(&format!("s_{i:03}.mp3"), &format!("Song {i}")));
@@ -605,7 +605,7 @@ fn t9_mandatory_scenarios() {
     assert!(ws.unsaved_ids_in(None).is_empty());
 
     // Scenario B1: 95 ready + 5 manual input errors ("202я") -> per T10 spec, manual input errors
-    // do NOT open Summary by themselves; saving writes 95, skips 5, keeps 5 drafts, and blocks close!
+    // do not open Summary by themselves; saving writes 95, skips 5, keeps 5 drafts, and blocks close.
     ws.replace_batch_field(&ids, FormField::Album, "Album 95");
     for &bad_id in &ids[95..100] {
         ws.type_field(bad_id, FormField::Year, "202я");
@@ -621,7 +621,7 @@ fn t9_mandatory_scenarios() {
     let rep95 = ws.execute_save_plan(&plan95, None);
     assert_eq!(rep95.saved.len(), 95);
     assert_eq!(rep95.skipped.len(), 5);
-    // Partial save -> close MUST remain blocked because 5 files still have unsaved edits!
+    // Partial save -> close must remain blocked because 5 files still have unsaved edits.
     let remaining_unsaved = ws.unsaved_ids_in(None);
     assert_eq!(remaining_unsaved.len(), 5);
     for &bad_id in &ids[95..100] {
@@ -632,7 +632,7 @@ fn t9_mandatory_scenarios() {
         );
     }
 
-    // Scenario B2: 95 ready + 5 needing source decision (ambiguous CP1251/Latin-1) -> DOES require Summary!
+    // Scenario B2: 95 ready + 5 needing source decision (ambiguous CP1251/Latin-1) -> does require Summary.
     let mut amb_frame = vec![0x00]; // ISO-8859-1 / CP1251 ambiguous Cyrillic
     amb_frame.extend_from_slice(&[0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2]); // "Привет" in CP1251
     let mut amb_data = make_v23_tag(&[make_v23_frame("TIT2", [0, 0], &amb_frame)], false, false, 0);
@@ -670,7 +670,7 @@ fn t9_mandatory_scenarios() {
     assert_eq!(rep_c.skipped.len(), 1);
     assert_eq!(rep_c.skipped[0].0, ids[95]);
 
-    // Scenario D: 0 ready needing decision -> summary required, 0 writes!
+    // Scenario D: 0 ready needing decision -> summary required, 0 writes.
     let id_amb = amb_ids[0];
     let plan0 = ws.build_save_plan(&[id_amb], &HashSet::new());
     assert!(
@@ -680,17 +680,17 @@ fn t9_mandatory_scenarios() {
     assert!(plan0.ready_to_write_ids.is_empty());
     assert_eq!(plan0.not_ready_ids, vec![id_amb]);
 
-    // Scenario E: Full-clear cancel preserves drafts!
+    // Scenario E: Full-clear cancel preserves drafts.
     let id_fc = ids[0];
     ws.type_field(id_fc, FormField::Title, "");
     ws.type_field(id_fc, FormField::Album, "");
     ws.type_field(id_fc, FormField::Track, "");
     let frozen_fc = ws.freeze_save_plan(&[id_fc], &HashSet::new());
     assert_eq!(frozen_fc.plan.full_clear_ids, vec![id_fc]);
-    // Cancelling full clear (do NOT execute plan) leaves draft intact and writes nothing!
+    // Cancelling full clear (do not execute plan) leaves draft intact and writes nothing.
     assert!(ws.entry(id_fc).unwrap().has_unsaved_changes());
 
-    // Scenario F: Unchanged file has 0 unsaved edits -> close/remove can continue!
+    // Scenario F: Unchanged file has 0 unsaved edits -> close/remove can continue.
     let id_unch = ids[1];
     assert!(!ws.entry(id_unch).unwrap().has_unsaved_changes());
     let plan_unch = ws.build_save_plan(&[id_unch], &HashSet::new());

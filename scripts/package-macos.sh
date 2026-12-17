@@ -114,7 +114,12 @@ codesign --verify --strict "$app"
 echo "Architectures: $(lipo -archs "$app/Contents/MacOS/Retag")"
 
 ln -s /Applications "$volume/Applications"
-hdiutil create -volname Retag -srcfolder "$volume" -fs HFS+ -format UDZO "$work/Retag.dmg"
+if diskutil image create from --help >/dev/null 2>&1; then
+    diskutil image create from --volumeName Retag --format UDZO "$volume" "$work/Retag.dmg"
+else
+    # Older macOS releases use hdiutil for folder-based images.
+    hdiutil create -volname Retag -srcfolder "$volume" -fs HFS+ -format UDZO "$work/Retag.dmg"
+fi
 hdiutil verify "$work/Retag.dmg"
 
 python3 - "$work" <<'PUBLISH'

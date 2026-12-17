@@ -33,7 +33,7 @@ fn peak_rss_mib() -> f64 {
     unsafe {
         libc::getrusage(libc::RUSAGE_SELF, &mut usage);
     }
-    // On macOS, ru_maxrss is in bytes!
+    // On macOS, ru_maxrss is in bytes.
     #[cfg(target_os = "macos")]
     {
         (usage.ru_maxrss as f64) / (1024.0 * 1024.0)
@@ -89,7 +89,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
         dir.write_file(&format!("perf_{i:04}.mp3"), &file_bytes);
     }
 
-    // 1. SINGLE streaming import of the entire directory (chunk size = 50, matching GUI!)
+    // 1. Import the directory in one pass using the GUI's 50-file chunks.
     let ws = Arc::new(Mutex::new(Workspace::new()));
     let mut max_lock_hold = Duration::ZERO;
     let t0 = Instant::now();
@@ -129,7 +129,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
     let t_all_index = t0.elapsed();
     assert_eq!(ws.lock().unwrap().entries.len(), count);
 
-    // 2. Bounded 4-worker parallel SHA-256 snapshots (off-mutex!)
+    // 2. Bounded 4-worker parallel SHA-256 snapshots (off-mutex).
     let t_snap_start = Instant::now();
     let jobs: VecDeque<(u64, u64, std::path::PathBuf, u64, u64)> = {
         let g = ws.lock().unwrap();
@@ -173,7 +173,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
     }
     let t_snaps = t_snap_start.elapsed();
 
-    // 3. Edit title on every file & measure off-mutex full save of all 1,000 files!
+    // 3. Edit title on every file & measure off-mutex full save of all 1,000 files.
     let all_ids: Vec<u64> = {
         let mut g = ws.lock().unwrap();
         let ids: Vec<u64> = g.entries.iter().map(|e| e.id).collect();
@@ -205,7 +205,7 @@ fn perf_1000_mp3_with_1mb_tags_indexing_snapshots_save_and_rss() {
     let t_save = t_save_start.elapsed();
     assert_eq!(saved_count, count);
 
-    // 4. Verify save cancellation accounting (every file accounted for exactly once & drafts kept!)
+    // 4. Verify save cancellation accounting (every file accounted for exactly once & drafts kept).
     {
         let mut g = ws.lock().unwrap();
         for (idx, &id) in all_ids.iter().enumerate() {

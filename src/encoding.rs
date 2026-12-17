@@ -90,7 +90,7 @@ pub fn decode_legacy(bytes: &[u8], enc: LegacyEncoding) -> Option<String> {
     }
 }
 
-/// Decode strict UTF-8 (no U+FFFD replacement!).
+/// Decode strict UTF-8 (no U+FFFD replacement).
 pub fn decode_utf8_strict(bytes: &[u8]) -> Result<String, String> {
     std::str::from_utf8(bytes)
         .map(|s| s.to_string())
@@ -98,7 +98,7 @@ pub fn decode_utf8_strict(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// Decode strict UTF-16 with BOM (ID3v2 encoding = 1).
-/// No silent U+FFFD replacement!
+/// No silent U+FFFD replacement.
 pub fn decode_utf16_with_bom_strict(bytes: &[u8]) -> Result<String, String> {
     if bytes.is_empty() {
         return Ok(String::new());
@@ -206,7 +206,7 @@ fn score_western_latin1(bytes: &[u8]) -> i32 {
             ascii_letters += 1;
             upper_run = 0;
         } else if (0x80..=0x9F).contains(&b) {
-            // C1 control characters in ISO-8859-1 — almost never valid Latin-1 text!
+            // C1 control characters in ISO-8859-1 — almost never valid Latin-1 text.
             c1_controls += 1;
             upper_run = 0;
         } else if matches!(
@@ -227,8 +227,8 @@ fn score_western_latin1(bytes: &[u8]) -> i32 {
 
     // In French/German/Spanish/Portuguese, accented letters are usually mixed with ASCII letters
     // (e.g., "Café", "Été", "Chanson française", "Über").
-    // In CP1251 Cyrillic read as Latin-1, almost ALL letters are 0xC0..0xFF with consecutive runs
-    // of Latin-1 accented letters (like "Ïðèâåò" = 0xCF 0xF0 0xE8 0xE2 0xE5 0xF2)!
+    // In CP1251 Cyrillic read as Latin-1, almost all letters are 0xC0..0xFF with consecutive runs
+    // of Latin-1 accented letters (like "Ïðèâåò" = 0xCF 0xF0 0xE8 0xE2 0xE5 0xF2).
     let mut consecutive_non_ascii = 0i32;
     let mut max_consecutive_non_ascii = 0i32;
     for &b in bytes {
@@ -245,7 +245,7 @@ fn score_western_latin1(bytes: &[u8]) -> i32 {
         score += 18;
     }
     if max_consecutive_non_ascii >= 3 {
-        // Long runs of >=0xC0 bytes strongly indicate CP1251 Cyrillic, NOT Western Latin-1!
+        // Long runs of >=0xC0 bytes strongly indicate CP1251 Cyrillic, not Western Latin-1.
         score -= max_consecutive_non_ascii * 7;
     }
     if max_upper_run >= 3 {
@@ -257,7 +257,7 @@ fn score_western_latin1(bytes: &[u8]) -> i32 {
 
 /// Analyze suspicious non-ASCII bytes from ID3v1 or encoding=0 frame.
 /// Never auto-approves saving; produces declared/preliminary reading, Windows-1251,
-/// and UTF-8 (only when valid UTF-8!), plus heuristic suggestion with uncertainty.
+/// and UTF-8 (only when valid UTF-8), plus heuristic suggestion with uncertainty.
 pub fn analyze_legacy_encoding(bytes: &[u8]) -> EncodingAnalysis {
     let latin1 = decode_latin1(bytes);
     let cp1251 = decode_windows1251(bytes);
@@ -286,7 +286,7 @@ pub fn analyze_legacy_encoding(bytes: &[u8]) -> EncodingAnalysis {
     // Heuristic selection
     let (suggested, confidence) = if let Some(ref u) = utf8_opt {
         // Valid multi-byte UTF-8 with non-ASCII bytes is very unlikely by chance in short strings
-        // unless it really is UTF-8! Check for valid printable non-ASCII characters.
+        // unless it really is UTF-8. Check for valid printable non-ASCII characters.
         let non_ascii_chars = u.chars().filter(|c| !c.is_ascii() && !c.is_control()).count();
         if non_ascii_chars >= 2 {
             (LegacyEncoding::Utf8, HeuristicConfidence::High)
