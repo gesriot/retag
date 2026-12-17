@@ -1,8 +1,11 @@
 //! Editing commands for the main form, with one session per active field.
 use crate::analyzer::analyze_and_plan;
+use crate::encoding::nfc_eq;
 use crate::fs_macos::next_op_seq;
 use crate::list_edit::ListView;
-use crate::model::{AnalyzedFile, DecisionItem, FieldEdit, FileEntry, ManualEdits};
+use crate::model::{
+    AnalyzedFile, DecisionItem, FieldEdit, FileEntry, ManualEdits, string_lists_nfc_eq,
+};
 use crate::workspace::{DraftReset, Workspace, basic_flag_exclusions};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -359,8 +362,9 @@ impl From<SlotView> for SessionSlot {
 impl SessionSlot {
     fn changed(&self) -> bool {
         match (&self.initial, &self.text) {
+            (Some(initial), Some(text)) => !nfc_eq(initial, text),
             (None, Some(text)) => !text.is_empty(),
-            (initial, current) => initial != current,
+            (initial, None) => initial.is_some(),
         }
     }
 }
@@ -461,7 +465,13 @@ impl FieldSession {
                     .iter_mut()
                     .find(|s| s.id == slot)
                     .expect("validate_command accepted only known slots");
-                target.text = Some(text);
+                target.text = Some(
+                    if self.explicit.is_none() && nfc_eq(&text, &target.baseline) {
+                        target.baseline.clone()
+                    } else {
+                        text
+                    },
+                );
             }
             FormCommand::AddRow { .. } => {
                 if self.explicit == Some(FieldMode::Clear) {
@@ -685,7 +695,7 @@ impl Workspace {
             let FormCommand::Input { text, .. } = command else {
                 unreachable!()
             };
-            let edit = if text == field_view.slots[0].baseline {
+            let edit = if nfc_eq(&text, &field_view.slots[0].baseline) {
                 FieldEdit::Unchanged
             } else {
                 FieldEdit::Set(text)
@@ -847,7 +857,7 @@ fn field_view(
             }
         });
         let first = values.next().unwrap_or_default();
-        let mixed = values.any(|value| value != first);
+        let mixed = values.any(|value| !nfc_eq(&value, &first));
         let text = if mixed { String::new() } else { first };
         let baseline = source.map_or_else(|| text.clone(), |a| field.shown_scalar(Some(a)).into());
         (
@@ -925,7 +935,7 @@ fn artist_slots(entries: &[&FileEntry]) -> (Vec<SlotView>, bool) {
         .next()
         .map(|a| a.artists.as_slice())
         .unwrap_or_default();
-    let mixed = analyses.any(|a| a.artists != first);
+    let mixed = analyses.any(|a| !string_lists_nfc_eq(&a.artists, first));
     let values = if mixed || first.is_empty() {
         &[String::new()][..]
     } else {
@@ -1058,6 +1068,111 @@ mod tests {
 
     fn mode(field: FormField, mode: FieldMode) -> FormCommand {
         FormCommand::SetMode { field, mode }
+    }
+
+    #[test]
+    fn scalar_input_in_either_unicode_form_restores_the_original_and_its_conflict() {
+        let album = FormField::Album;
+        for (source, equivalent) in [("Cafe\u{301}", "Café"), ("Café", "Cafe\u{301}")] {
+            let mut files =
+                Files::new(&[vec![frame("TALB", &[source]), frame("TALB", &["Other"])]]);
+            let ws = &mut files.workspace;
+            let ids = &files.ids;
+            let original = ws.form_view(ids);
+            assert_eq!(field(&original, album).slots[0].text, source);
+
+            for changed in ["Different", " Café ", "café", "Ｃafé"] {
+                let edited = send(ws, ids, input(album, "value", changed));
+                assert_eq!(field(&edited, album).slots[0].text, changed);
+                assert_eq!(field(&edited, album).mode, FieldMode::Replace);
+
+                assert_eq!(send(ws, ids, input(album, "value", equivalent)), original);
+                let entry = ws.entry(ids[0]).expect("the fixture was added");
+                assert!(!entry.has_unsaved_changes());
+                assert!(
+                    entry
+                        .analysis
+                        .as_ref()
+                        .expect("the fixture was analyzed")
+                        .conflicts
+                        .iter()
+                        .any(|conflict| conflict.frame_id == "TALB"
+                            && conflict.chosen_index.is_none())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn batch_input_in_either_unicode_form_restores_the_existing_drafts() {
+        let album = FormField::Album;
+        for (source, equivalent, first_album) in [
+            ("Cafe\u{301}", "Café", "Cafe\u{301}"),
+            ("Café", "Cafe\u{301}", "Before"),
+        ] {
+            let mut files = Files::new(&[
+                vec![frame("TALB", &[first_album]), frame(ARTISTS, &[source])],
+                vec![frame("TALB", &[equivalent]), frame(ARTISTS, &[equivalent])],
+            ]);
+            let ws = &mut files.workspace;
+            let ids = &files.ids;
+            send(ws, &ids[..1], input(album, "value", source));
+            for (&id, title) in ids.iter().zip(["First draft", "Second draft"]) {
+                send(ws, &[id], input(FormField::Title, "value", title));
+            }
+            let drafts: Vec<_> = ids
+                .iter()
+                .map(|&id| ws.entry(id).expect("the fixture was added").edits.clone())
+                .collect();
+            let original = ws.form_view(ids);
+            assert_eq!(field(&original, album).slots[0].text, source);
+            let artists = FormField::Artists;
+            assert_eq!(field(&original, artists).slots[0].text, source);
+            let edited = send(ws, ids, input(album, "value", "Different"));
+            assert_eq!(field(&edited, album).mode, FieldMode::Replace);
+            assert_eq!(send(ws, ids, input(album, "value", equivalent)), original);
+            let edited = send(ws, ids, input(artists, "row-0", "Different"));
+            assert_eq!(field(&edited, artists).mode, FieldMode::Replace);
+            assert_eq!(send(ws, ids, input(artists, "row-0", equivalent)), original);
+            for (&id, prior) in ids.iter().zip(&drafts) {
+                assert_eq!(&ws.entry(id).expect("the fixture was added").edits, prior);
+            }
+
+            send(ws, ids, mode(album, FieldMode::Replace));
+            let explicit = send(ws, ids, input(album, "value", equivalent));
+            assert_eq!(field(&explicit, album).mode, FieldMode::Replace);
+            for &id in ids {
+                let entry = ws.entry(id).expect("the fixture was added");
+                assert_eq!(entry.edits.album, FieldEdit::Set(equivalent.into()));
+                assert_eq!(
+                    entry
+                        .analysis
+                        .as_ref()
+                        .expect("the fixture was analyzed")
+                        .album
+                        .as_deref(),
+                    Some("Café")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn single_artist_shows_the_original_unicode_form_after_reopening_the_session() {
+        let artist_field = FormField::Artists;
+        let mut files = Files::new(&[artists(&["Cafe\u{301}"])]);
+        let ws = &mut files.workspace;
+        let ids = &files.ids;
+        let row = field(&ws.form_view(ids), artist_field).slots[0].id.clone();
+        send(ws, ids, input(artist_field, &row, "Different"));
+        ws.form_view(&[]);
+        let restored = send(ws, ids, input(artist_field, &row, "Café"));
+        assert_eq!(field(&restored, artist_field).slots[0].text, "Cafe\u{301}");
+        assert!(
+            !ws.entry(ids[0])
+                .expect("the fixture was added")
+                .has_unsaved_changes()
+        );
     }
 
     #[test]

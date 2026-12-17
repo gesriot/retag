@@ -21,6 +21,7 @@
 mod common;
 
 use common::*;
+use retag::encoding::nfc_eq;
 use retag::model::FileEntry;
 use retag::workspace::Workspace;
 use std::collections::{BTreeMap, HashSet};
@@ -1502,7 +1503,8 @@ fn i2_edit_changes_only_its_own_value() {
         for f in Field::ALL {
             for _ in 0..EDITS_PER_TARGET {
                 let value = rng.pick(f.values());
-                if value != field_value(&start, f) {
+                // Typing the shown text in either Unicode form is no edit (R1).
+                if !nfc_eq(value, field_value(&start, f)) {
                     cases.push((
                         vec![Op::Type(f, value.into())],
                         Target::Field(f),
@@ -1514,7 +1516,7 @@ fn i2_edit_changes_only_its_own_value() {
         for (i, row) in row_ids.iter().enumerate() {
             for _ in 0..EDITS_PER_TARGET {
                 let value = rng.pick(ROW_TEXTS);
-                if value != start.artists[i] {
+                if !nfc_eq(value, &start.artists[i]) {
                     cases.push((
                         vec![Op::TypeRow(row.clone(), value.into())],
                         Target::Row(i),
@@ -1551,7 +1553,7 @@ fn i2_edit_changes_only_its_own_value() {
                     for (i, row) in extra_rows[key].iter().enumerate() {
                         for _ in 0..EDITS_PER_TARGET {
                             let value = rng.pick(EXTRA_ROW_TEXTS);
-                            if value != values[i] {
+                            if !nfc_eq(value, &values[i]) {
                                 cases.push((
                                     vec![Op::ExtraTypeRow(key.into(), row.clone(), value.into())],
                                     Target::ExtraRow(key, i),
@@ -1569,7 +1571,7 @@ fn i2_edit_changes_only_its_own_value() {
                 Some(values) => {
                     for _ in 0..EDITS_PER_TARGET {
                         let value = rng.pick(EXTRA_TEXTS);
-                        if value != values[0] {
+                        if !nfc_eq(value, &values[0]) {
                             cases.push((
                                 vec![Op::ExtraText(key.into(), value.into())],
                                 Target::ExtraText(key),
@@ -1771,10 +1773,12 @@ fn i3_batch_edit_equals_the_same_edit_in_each_file() {
             }
         }
         for f in Field::BATCH {
-            // Typing the shown value back is no edit in a single file, while
-            // «Заменить» with it is; that case is checked separately.
+            // Typing the shown value back, in either Unicode form, is no edit in
+            // a single file, while «Заменить» with it is; that case is checked
+            // separately.
             let value = rng.pick(f.values()).to_string();
-            if value == field_value(&start_a, f) || value == field_value(&start_b, f) {
+            if nfc_eq(&value, field_value(&start_a, f)) || nfc_eq(&value, field_value(&start_b, f))
+            {
                 continue;
             }
             let single = vec![

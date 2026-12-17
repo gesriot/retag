@@ -7,7 +7,7 @@ use crate::analyzer::{
     analyze_and_plan, build_source_accounting_expectations, friendly_frame_name, picture_type_label,
     lang_text_key, original_scalar_input, slash_source_encoding_id,
 };
-use crate::encoding::{LegacyEncoding, bytes_to_hex, sha256_hex};
+use crate::encoding::{LegacyEncoding, bytes_to_hex, nfc_eq, sha256_hex};
 use crate::form::{FormField, FormState};
 use crate::fs_macos::{
     FileIdentity, FileSnapshot, FsRestriction, ReplaceError, ScanReportItem, check_file_allowed,
@@ -1327,7 +1327,7 @@ impl Workspace {
             FieldEdit::Set(value) => value.as_str(),
             FieldEdit::Unchanged => return,
         };
-        if entered == baseline {
+        if nfc_eq(entered, baseline) {
             *edit = FieldEdit::Unchanged;
         }
     }
@@ -2093,7 +2093,7 @@ impl Workspace {
                 e.analysis.as_ref().is_some_and(|analysis| analysis.extras.iter().any(|item| {
                     item.id == item_id
                         && item.source_order.is_some()
-                        && item.original_value == *value
+                        && nfc_eq(&item.original_value, value)
                 }))
             });
             let cancels_creation = matches!(edit, FieldEdit::Clear) && Self::can_cancel_extra(e, logical_key);
@@ -4318,6 +4318,104 @@ mod tests {
     use super::*;
     use std::io::Cursor;
 
+    fn lang_text_workspace(frame: OutputFrame, key: &str) -> (Workspace, u64) {
+        let mut bytes = serialize_id3v24(&[frame], None).expect("test tag").bytes;
+        bytes.extend(crate::mpeg::make_valid_mp3_frames(6));
+        let scanned = scan_mp3_file(&mut Cursor::new(&bytes)).expect("test file scan");
+        let analysis =
+            analyze_and_plan(&scanned, &ManualEdits::default(), &UserDecisions::default()).0;
+        let mut workspace = Workspace::new();
+        let id = workspace
+            .commit_staged_entries(
+                vec![StagedEntryData {
+                    path: "lang-text.mp3".into(),
+                    file_name: "lang-text.mp3".into(),
+                    identity: None,
+                    file_size: bytes.len() as u64,
+                    indexed_mtime_sec: 0,
+                    indexed_mtime_nsec: 0,
+                    fs_restriction: None,
+                    scanned: Some(scanned),
+                    analysis: Some(analysis),
+                    original_extra_keys: HashSet::from([key.into()]),
+                }],
+                vec![],
+                0,
+            )
+            .added_ids[0];
+        (workspace, id)
+    }
+
+    #[test]
+    fn equivalent_comment_and_lyrics_input_restores_the_original_spelling() {
+        for frame_id in ["COMM", "USLT"] {
+            let key = format!("{frame_id}:eng:");
+            for (source, equivalent) in [("Cafe\u{301}", "Café"), ("Café", "Cafe\u{301}")] {
+                let frame = OutputFrame::LangText {
+                    id: frame_id.into(),
+                    language: "eng".into(),
+                    description: String::new(),
+                    text: source.into(),
+                    status_flags: Default::default(),
+                };
+                let (mut workspace, id) = lang_text_workspace(frame, &key);
+                let edit = |text: &str| {
+                    FieldEdit::Set(if frame_id == "COMM" {
+                        ExtraEditValue::CommentText(text.into())
+                    } else {
+                        ExtraEditValue::LyricsText(text.into())
+                    })
+                };
+                workspace.edit_extra_item(id, &key, edit(equivalent));
+                assert_eq!(
+                    workspace
+                        .entry(id)
+                        .expect("the test file was added")
+                        .draft_version,
+                    0
+                );
+
+                let changed = format!(" {equivalent}");
+                workspace.edit_extra_item(id, &key, edit(&changed));
+                let entry = workspace.entry(id).expect("the test file was added");
+                assert_eq!(entry.edits.extra_edits[&key], edit(&changed));
+                let changed_item = entry
+                    .analysis
+                    .as_ref()
+                    .expect("the test file was analyzed")
+                    .extras
+                    .iter()
+                    .find(|item| item.logical_key == key)
+                    .expect("the edited text");
+                assert_eq!(
+                    changed_item
+                        .editable_values
+                        .as_deref()
+                        .expect("the text is editable"),
+                    [" Café"]
+                );
+
+                workspace.edit_extra_item(id, &key, edit(equivalent));
+                let entry = workspace.entry(id).expect("the test file was added");
+                assert!(!entry.has_unsaved_changes());
+                let item = entry
+                    .analysis
+                    .as_ref()
+                    .expect("the test file was analyzed")
+                    .extras
+                    .iter()
+                    .find(|item| item.logical_key == key)
+                    .expect("the restored text");
+                assert_eq!(
+                    item.editable_values
+                        .as_deref()
+                        .expect("the text is editable"),
+                    [source]
+                );
+            }
+        }
+    }
+
     #[test]
     fn returning_the_shown_legacy_text_restores_its_reading_question() {
         for frame_id in ["COMM", "USLT"] {
@@ -4328,30 +4426,7 @@ mod tests {
                 payload: BlobData::Inline(b"\x00eng\x00\xcf\xf0\xe8\xe2\xe5\xf2".to_vec().into()),
                 exact_v24_header: None,
             };
-            let mut bytes = serialize_id3v24(&[frame], None).expect("test tag").bytes;
-            bytes.extend(crate::mpeg::make_valid_mp3_frames(6));
-            let scanned = scan_mp3_file(&mut Cursor::new(&bytes)).expect("test file scan");
-            let analysis =
-                analyze_and_plan(&scanned, &ManualEdits::default(), &UserDecisions::default()).0;
-            let mut workspace = Workspace::new();
-            let id = workspace
-                .commit_staged_entries(
-                    vec![StagedEntryData {
-                        path: "legacy.mp3".into(),
-                        file_name: "legacy.mp3".into(),
-                        identity: None,
-                        file_size: bytes.len() as u64,
-                        indexed_mtime_sec: 0,
-                        indexed_mtime_nsec: 0,
-                        fs_restriction: None,
-                        scanned: Some(scanned),
-                        analysis: Some(analysis),
-                        original_extra_keys: HashSet::from([key.clone()]),
-                    }],
-                    vec![],
-                    0,
-                )
-                .added_ids[0];
+            let (mut workspace, id) = lang_text_workspace(frame, &key);
             let edit = |text: &str| {
                 FieldEdit::Set(if frame_id == "COMM" {
                     ExtraEditValue::CommentText(text.into())

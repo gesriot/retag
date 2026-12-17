@@ -1,4 +1,5 @@
 //! Single-file list edits retain the identity of the source component across decoding and reloads.
+use crate::encoding::nfc_eq;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -173,14 +174,14 @@ impl ListEdit {
                 self.addition_order.retain(|row| row != id);
             }
         } else if let Some(index) = view.source_ids().iter().position(|key| key == id) {
-            if entered.as_ref() == Some(&view.source[index].value) {
+            if entered.as_deref().is_some_and(|text| nfc_eq(text, &view.source[index].value)) {
                 self.changes.remove(id);
             } else {
                 let value = entered.as_deref().and_then(normalize);
-                // Keep canonical equivalents typed by the user in the control across a redraw.
+                // Keep the spelling of real edits typed by the user in the control across a redraw.
                 // Other transformations such as genre-code expansion still use the resolved value.
                 let entered = entered.filter(|input| value.as_ref().is_some_and(|output| {
-                    input != output && crate::encoding::to_nfc(input) == *output
+                    input != output && nfc_eq(input, output)
                 }));
                 self.changes.insert(
                     id.into(),
@@ -232,6 +233,31 @@ impl ListEdit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::encoding::to_nfc;
+
+    #[test]
+    fn equivalent_row_input_in_either_unicode_form_restores_the_source() {
+        for (source, equivalent) in [("Cafe\u{301}", "Café"), ("Café", "Cafe\u{301}")] {
+            let mut view = ListView::new(vec![SourceRow {
+                key: "row".into(),
+                value: source.into(),
+                component: 0,
+            }]);
+            let id = &view.source_ids()[0];
+            let mut draft = ListEdit::default();
+            let normalize = |text: &str| Some(to_nfc(text));
+            draft.update(&view, id, Some(equivalent.into()), normalize);
+            assert!(draft.is_empty());
+            for changed in ["Different", " Café ", "café", "Ｃafé"] {
+                draft.update(&view, id, Some(changed.into()), normalize);
+                assert!(!draft.is_empty());
+                draft.update(&view, id, Some(equivalent.into()), normalize);
+                assert!(draft.is_empty());
+            }
+            assert_eq!(view.render(None), (vec![source.into()], vec![0]));
+            assert_eq!(view.ids.as_slice(), [id.as_str()]);
+        }
+    }
 
     #[test]
     fn editing_trims_only_empty_values_at_the_end_and_keeps_ids_aligned() {
